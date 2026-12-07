@@ -4,6 +4,8 @@ import logging
 import os
 import unicodedata
 
+import pytest
+
 from humblebundle_downloader.files import _on_disk, _path_conflict
 
 from .test_site_downloads import FakeHumble, bundle_page, download, entitlement, entry, library, real_struct
@@ -12,7 +14,28 @@ COMPOSED = unicodedata.normalize("NFC", "Out There - Î Edition")
 DECOMPOSED = unicodedata.normalize("NFD", COMPOSED)
 
 
-def test_a_folder_stored_decomposed_is_found_by_its_composed_name(tmp_path):
+def tells_spellings_apart(folder):
+    """Whether this filesystem treats the two spellings of a name as
+    two names, as the external drive did. APFS, macOS's own, does not:
+    there either spelling finds the folder, and there is nothing to
+    look up"""
+    probe = folder / ("probe-" + DECOMPOSED)
+    probe.mkdir()
+    try:
+        return not os.path.exists(folder / ("probe-" + COMPOSED))
+    finally:
+        probe.rmdir()
+
+
+@pytest.fixture
+def sensitive(tmp_path):
+    if not tells_spellings_apart(tmp_path):
+        pytest.skip("this filesystem finds a name by either spelling")
+    return tmp_path
+
+
+def test_a_folder_stored_decomposed_is_found_by_its_composed_name(sensitive):
+    tmp_path = sensitive
     (tmp_path / "Bundle" / DECOMPOSED).mkdir(parents=True)
     # This filesystem, like the drive, only finds it by the stored form
     assert not os.path.exists(tmp_path / "Bundle" / COMPOSED)
@@ -27,12 +50,21 @@ def test_a_folder_not_there_at_all_is_left_as_asked(tmp_path):
     assert _on_disk(str(tmp_path), str(tmp_path / "nowhere" / "x")) == str(tmp_path / "nowhere" / "x")
 
 
-def test_two_spellings_both_there_are_not_guessed_between(tmp_path):
+def test_the_one_other_spelling_there_is_used(sensitive):
+    tmp_path = sensitive
     (tmp_path / DECOMPOSED).mkdir()
     (tmp_path / "other").mkdir()
     assert _on_disk(str(tmp_path), str(tmp_path / COMPOSED)) == str(tmp_path / DECOMPOSED)
     # A path outside the library is left alone
     assert _on_disk(str(tmp_path / "other"), "/elsewhere/x") == "/elsewhere/x"
+
+
+def test_whatever_the_filesystem_the_folder_found_is_the_one_there(tmp_path):
+    (tmp_path / "Bundle" / DECOMPOSED).mkdir(parents=True)
+    (tmp_path / "Bundle" / DECOMPOSED / "game.zip").write_text("x")
+    found = _on_disk(str(tmp_path), str(tmp_path / "Bundle" / COMPOSED / "game.zip"))
+    assert open(found).read() == "x"
+    assert os.listdir(tmp_path / "Bundle") == [DECOMPOSED], "no second folder made"
 
 
 def test_the_part_of_a_path_that_is_a_file_is_named(tmp_path):
