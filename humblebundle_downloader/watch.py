@@ -23,7 +23,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from .formatting import plural, _human_duration, _human_size
+from .formatting import _human_duration, _human_size, plural
 from .logs import to_log_file
 
 timing = to_log_file("timing")

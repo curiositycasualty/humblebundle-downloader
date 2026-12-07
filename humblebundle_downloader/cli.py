@@ -1,12 +1,12 @@
+import argparse
+import logging
 import os
 import sys
-import logging
-import argparse
 
 import requests
 
 from .formatting import plural
-from .progress_styles import PROGRESS_STYLES, DEFAULT_PROGRESS_STYLE
+from .progress_styles import DEFAULT_PROGRESS_STYLE, PROGRESS_STYLES
 
 logger = logging.getLogger(__name__)
 
@@ -487,14 +487,28 @@ def run_verify(library_path):
     """hbd --verify. Returns the exit status: 1 when anything changed or
     went missing, 0 when everything checked out"""
     from .formatting import _human_size
-    from .verify import CHANGED, MISSING, OK, UNCHECKED, NothingToVerify, summary, verify_library, write_report
+    from .verify import (
+        CHANGED,
+        MISSING,
+        OK,
+        UNCHECKED,
+        NothingToVerify,
+        summary,
+        verify_library,
+        write_report,
+    )
 
     if not os.path.isdir(library_path):
         return f"No library at {library_path}"
     try:
         if sys.stderr.isatty():
             from rich.progress import (
-                BarColumn, DownloadColumn, Progress, TextColumn, TimeRemainingColumn, TransferSpeedColumn,
+                BarColumn,
+                DownloadColumn,
+                Progress,
+                TextColumn,
+                TimeRemainingColumn,
+                TransferSpeedColumn,
             )
 
             with Progress(
@@ -542,8 +556,7 @@ def run_verify(library_path):
 def start_run_log(cli_args):
     """Keep this run's whole log in the library, and redact urls in
     every line logged anywhere. Returns what finish_run_log needs"""
-    from .logs import RedactingFilter, open_run_log
-    from .logs import FileOnly
+    from .logs import FileOnly, RedactingFilter, open_run_log
 
     root = logging.getLogger()
     for handler in root.handlers:
@@ -622,10 +635,9 @@ def cli():
 
     jobs = resolve_jobs(cli_args)
 
-    from .download_library import DownloadLibrary, LibraryPathError, FAILED_EXIT_CODE
-    from .settings import Settings
+    from .download_library import FAILED_EXIT_CODE, DownloadLibrary, LibraryPathError
     from .humble_site import SiteError
-
+    from .settings import Settings
     from .tui import can_run
 
     interactive = can_run()

@@ -8,12 +8,12 @@ import time
 
 import parsel
 
-from .platform_folders import folder_for
 from .files import _clean_name, _coerce_size, _on_disk
-from .formatting import plural, were, _human_size
+from .formatting import _human_size, plural, were
 from .humble_site import SignedUrl
-from .models import ASMJS, EXTERNAL, FILE, Order
 from .logs import to_log_file
+from .models import ASMJS, EXTERNAL, FILE, Order
+from .platform_folders import folder_for
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it

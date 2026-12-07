@@ -1,6 +1,7 @@
 import sys
 
 import pytest
+
 from humblebundle_downloader.cli import parse_args, resolve_jobs
 
 
@@ -122,6 +123,7 @@ def test_keys_help_points_at_the_library_page():
 
 def test_a_connection_failure_is_one_line(monkeypatch, capsys):
     import requests
+
     from humblebundle_downloader import cli as cli_module
 
     class Library:
@@ -144,6 +146,7 @@ def test_a_connection_failure_is_one_line(monkeypatch, capsys):
 
 def test_tests_cannot_reach_the_network():
     import requests
+
     from tests.conftest import NetworkUsed
 
     with pytest.raises((NetworkUsed, requests.exceptions.ConnectionError)):

@@ -1,53 +1,49 @@
+import datetime
+import email
 import hashlib
-
-import os
-
-import queue
-from humblebundle_downloader.progress_styles import PROGRESS_STYLES
-import signal
+import json
 import logging
-
+import os
+import queue
 import re
+import signal
+import threading
+import time
 
 import pytest
 
-import time
-import email
-import datetime
-
-import json
-import threading
-
-from humblebundle_downloader.events import Listener
-from humblebundle_downloader.progress_styles import _muncher_bar
 from humblebundle_downloader.download_library import (
-    DownloadLibrary,
     SHUTDOWN_GRACE,
+    DownloadLibrary,
 )
 from humblebundle_downloader.errors import (
+    ChecksumMismatch,
     Interrupted,
     LibraryPathError,
-    ChecksumMismatch,
 )
+from humblebundle_downloader.events import Listener
 from humblebundle_downloader.files import (
-    _mount_hint,
+    _coerce_size,
     _digest_of,
     _feed_hash_from_file,
-    _struct_hashes,
-    _coerce_size,
     _file_ext,
+    _mount_hint,
+    _struct_hashes,
 )
 from humblebundle_downloader.formatting import _human_size
+from humblebundle_downloader.progress_styles import PROGRESS_STYLES, _muncher_bar
 from humblebundle_downloader.walk import (
-    _unique_keys,
     _order_error,
+    _unique_keys,
 )
 from humblebundle_downloader.web import (
-    _validator_for,
+    USER_AGENT,
     _content_range_total,
     _retry_after_seconds,
-    USER_AGENT,
+    _validator_for,
 )
+
+from .logged import in_log_file, on_screen
 
 
 ###
@@ -1375,17 +1371,6 @@ def test_skip_lines_are_logged_at_info_when_on(caplog):
     assert "passed over something" in caplog.text
 
 
-def on_screen(caplog):
-    """What the terminal would show: everything but log-file-only lines"""
-    from humblebundle_downloader.logs import FileOnly
-
-    return [r.getMessage() for r in caplog.records if FileOnly().filter(r)]
-
-
-def in_log_file(caplog):
-    return [r.getMessage() for r in caplog.records]
-
-
 def test_hidden_skip_lines_leave_the_screen_but_not_the_log_file(caplog):
     dl = DownloadLibrary("x", log_skipped=False)
     with caplog.at_level(logging.INFO):
@@ -1705,7 +1690,6 @@ def _finished_lines(caplog):
 
 @pytest.mark.parametrize("jobs", [1, 4])
 def test_a_finished_file_reports_its_average_speed(tmp_path, caplog, jobs):
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary(str(tmp_path), jobs=jobs)
     dl.cache_file = str(tmp_path / ".cache.json")
     dl.cache_data = {}
@@ -1723,7 +1707,6 @@ def test_a_finished_file_reports_its_average_speed(tmp_path, caplog, jobs):
 
 def test_a_stopped_file_says_how_far_it_got_and_how_fast(tmp_path, caplog, monkeypatch):
     monkeypatch.setattr("humblebundle_downloader.transfer.CHUNK_SIZE", 4096)
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary(str(tmp_path), jobs=4)
     dl.cache_file = str(tmp_path / ".cache.json")
     dl.cache_data = {}
@@ -1745,7 +1728,6 @@ def test_a_stopped_file_says_how_far_it_got_and_how_fast(tmp_path, caplog, monke
 
 def test_a_stopped_file_of_unknown_size_still_reports(tmp_path, caplog, monkeypatch):
     monkeypatch.setattr("humblebundle_downloader.transfer.CHUNK_SIZE", 4096)
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary(str(tmp_path), jobs=2)
     dl.cache_file = str(tmp_path / ".cache.json")
     dl.cache_data = {}
@@ -1760,7 +1742,6 @@ def test_a_stopped_file_of_unknown_size_still_reports(tmp_path, caplog, monkeypa
 
 
 def test_speed_is_left_off_rather_than_divided_by_zero(caplog):
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary("x")
     dl._log_finished("/a/b.pdf", 1000, 0.0)
     assert _finished_lines(caplog) == ["Downloaded b.pdf: 1000 B in 0.0s"]
@@ -1865,7 +1846,6 @@ def test_the_worm_eats_the_apple():
 
 
 def test_an_average_counts_only_what_this_run_fetched(caplog):
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary("fake_library_path")
     gib = 1024 ** 3
     dl._log_finished("x/v3.pdf", int(1.33 * gib), 37.3, total=int(1.42 * gib), stopped=True,
@@ -1876,7 +1856,6 @@ def test_an_average_counts_only_what_this_run_fetched(caplog):
 
 
 def test_nothing_fetched_gives_no_average(caplog):
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary("fake_library_path")
     dl._log_finished("x/v3.pdf", 500, 12.0, total=1000, stopped=True, fetched=0, carried=500)
     line = caplog.records[-1].getMessage()
@@ -1887,7 +1866,6 @@ def test_rereading_a_part_file_is_said_and_can_be_stopped(tmp_path, monkeypatch,
     from humblebundle_downloader import transfer
     from humblebundle_downloader.errors import Interrupted
 
-    caplog.set_level(logging.INFO)
     monkeypatch.setattr(transfer, "REREAD_NOTE", 10)
     monkeypatch.setattr(transfer, "REREAD_BLOCK", 4)
     part = tmp_path / "f.part"
@@ -1923,7 +1901,6 @@ def test_a_whole_reread_matches_the_file(tmp_path):
 
 
 def test_the_run_total_says_what_was_thrown_away(caplog):
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary("fake_library_path")
     dl._bytes_moved = 10 * 1024 ** 3
     dl._bytes_discarded = int(2.4 * 1024 ** 3)

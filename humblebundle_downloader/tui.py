@@ -26,10 +26,9 @@ from textual.widget import Widget
 from textual.widgets import Footer, OptionList, RichLog, Static
 
 from .formatting import _fit, _format_clock, _human_size
+from .logs import FileOnly, RedactingFilter
 from .progress_styles import DEFAULT_PROGRESS_STYLE
 from .rich_bars import MuncherBar, PlainBar
-from .logs import RedactingFilter
-from .logs import FileOnly
 from .run_state import RunState
 
 # Redraws a second. Enough for the animations to move, little enough

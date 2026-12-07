@@ -4,7 +4,6 @@ import json
 import os
 import unicodedata
 
-
 # Below this fraction of the size it replaces, or of the size Humble
 # lists, a file counts as much smaller: likely more heavily compressed
 SMALLER_RATIO = 0.75

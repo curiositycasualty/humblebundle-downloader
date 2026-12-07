@@ -1,6 +1,5 @@
 """Folders whose names are spelled differently on disk, and saying
 where a folder could not be made"""
-import logging
 import os
 import unicodedata
 
@@ -8,7 +7,15 @@ import pytest
 
 from humblebundle_downloader.files import _on_disk, _path_conflict
 
-from .test_site_downloads import FakeHumble, bundle_page, download, entitlement, entry, library, real_struct
+from .test_site_downloads import (
+    FakeHumble,
+    bundle_page,
+    download,
+    entitlement,
+    entry,
+    library,
+    real_struct,
+)
 
 COMPOSED = unicodedata.normalize("NFC", "Out There - Î Edition")
 DECOMPOSED = unicodedata.normalize("NFD", COMPOSED)
@@ -91,7 +98,6 @@ def test_a_run_uses_the_folder_already_on_disk(tmp_path):
 
 
 def test_a_folder_that_cannot_be_made_is_named_in_full(tmp_path, caplog):
-    caplog.set_level(logging.INFO)
     lib = tmp_path / "lib"
     (lib / "Sweet Farm").mkdir(parents=True)
     (lib / "Sweet Farm" / "Game").write_text("in the way")

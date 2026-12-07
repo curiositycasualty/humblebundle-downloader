@@ -137,7 +137,13 @@ def test_a_waiting_worker_gives_up_when_the_run_stops():
 # the run
 ###
 def test_a_whole_run_with_auto_downloads_everything(tmp_path):
-    from .test_site_downloads import BODIES, FakeHumble, files_under, library, two_bundles
+    from .test_site_downloads import (
+        BODIES,
+        FakeHumble,
+        files_under,
+        library,
+        two_bundles,
+    )
 
     fake = FakeHumble(*two_bundles())
     dl = library(tmp_path, fake, jobs="auto")
@@ -147,11 +153,8 @@ def test_a_whole_run_with_auto_downloads_everything(tmp_path):
 
 
 def test_the_tuner_thread_moves_the_gate_and_says_why(tmp_path, caplog):
-    import logging
-
     from humblebundle_downloader.download_library import DownloadLibrary
 
-    caplog.set_level(logging.INFO)
     dl = DownloadLibrary(str(tmp_path), jobs="auto")
     for _ in range(dl._gate.limit):
         dl._gate.acquire()                  # every slot busy

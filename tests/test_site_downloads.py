@@ -1,18 +1,19 @@
 """The download engine driven by the rebuilt site, end to end, against
 a fake site and a fake CDN"""
-import json
 import hashlib
+import json
 import os
-import time
 import threading
+import time
 
 import pytest
 
-from humblebundle_downloader.events import Listener
 from humblebundle_downloader.download_library import DownloadLibrary
-from humblebundle_downloader.web import _looks_like_cookie_header
+from humblebundle_downloader.events import Listener
 from humblebundle_downloader.humble_site import NotSignedIn
+from humblebundle_downloader.web import _looks_like_cookie_header
 
+from .logged import in_log_file_only, on_screen
 from .test_humble_site import (
     FakeSite,
     bundle_page,
@@ -490,9 +491,6 @@ NEWER = b"a newer edition of the second book, rescanned " * 40
 
 
 def test_a_newer_file_than_the_listing_is_kept_not_retried(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.WARNING)
     entries, pages = two_bundles()
     fake = FakeHumble(entries, pages, bodies=dict(BODIES, **{"two.pdf": NEWER}))
     dl = library(tmp_path, fake, jobs=1, purchase_keys=["b1"])
@@ -608,9 +606,6 @@ def test_files_finished_before_a_run_fails_are_still_saved_to_the_cache(tmp_path
 # failed files
 ###
 def test_a_file_the_server_does_not_have_is_a_named_failure(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     fake = FakeHumble(*two_bundles())
     fake.missing = {"one.epub"}
     dl = library(tmp_path, fake, jobs=2)
@@ -714,9 +709,6 @@ def stopped_part_way(tmp_path, monkeypatch, chunks=4, body=BIG):
 
 
 def test_a_stopped_transfer_keeps_its_part_file_and_note(tmp_path, monkeypatch, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     stopped_part_way(tmp_path, monkeypatch)
     assert "the next run carries on from there" in caplog.text
     folder = tmp_path / "lib" / "Big Bundle" / "Big Game"
@@ -760,9 +752,6 @@ def test_a_file_changed_since_starts_again_from_the_top(tmp_path, monkeypatch):
 def test_a_server_that_ignores_if_range_cannot_corrupt_a_resumed_file(tmp_path, monkeypatch, caplog):
     # It answers with the rest of a newer file, as if it were the rest
     # of the one the part file came from
-    import logging
-
-    caplog.set_level(logging.INFO)
     stopped_part_way(tmp_path, monkeypatch)
     folder = tmp_path / "lib" / "Big Bundle" / "Big Game"
     newer = bytes(reversed(range(256))) * 200
@@ -776,11 +765,8 @@ def test_a_server_that_ignores_if_range_cannot_corrupt_a_resumed_file(tmp_path, 
 
 
 def test_a_resumed_file_says_what_came_from_an_earlier_run(tmp_path, monkeypatch, caplog):
-    import logging
-
     stopped_part_way(tmp_path, monkeypatch)
     caplog.clear()
-    caplog.set_level(logging.INFO)
     fake = FakeHumble(*one_big_file(), bodies={"big.zip": BIG})
     library(tmp_path, fake, jobs=1).start()
     line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("Downloaded big.zip"))
@@ -837,9 +823,6 @@ def report_rows(tmp_path):
 
 
 def test_an_original_on_disk_is_not_overwritten_by_a_much_smaller_file(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     have = game_on_disk(tmp_path)
     fake = FakeHumble(*two_bundles())
     dl = library(tmp_path, fake, jobs=1, purchase_keys=["b2"])
@@ -898,9 +881,6 @@ def test_update_still_takes_a_new_version_that_is_not_much_smaller(tmp_path):
 
 
 def test_a_new_download_much_smaller_than_listed_is_reported(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.WARNING)
     entries, pages = two_bundles()
     fake = FakeHumble(entries, pages, bodies=dict(BODIES, **{"two.pdf": b"much less" * 10}))
     dl = library(tmp_path, fake, jobs=1, purchase_keys=["b1"])
@@ -959,9 +939,6 @@ def two_formats(pdf_listed, cbz_listed, pdf_body, cbz_body):
 
 
 def test_the_fallback_picks_the_largest_by_what_is_served(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     # Listed: the pdf three times the cbz. Served: the cbz is bigger
     fake = two_formats(pdf_listed=3000, cbz_listed=1000,
                        pdf_body=b"p" * 900, cbz_body=b"c" * 1000)
@@ -1001,9 +978,6 @@ def picked(dl):
 
 
 def test_largest_takes_the_biggest_by_what_is_served(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     fake = two_formats(3000, 1000, b"p" * 900, b"c" * 1000)
     dl = library(tmp_path, fake, dry_run=True, prefer_format=["largest"])
     dl.start()
@@ -1052,9 +1026,6 @@ def test_largest_downloads_only_the_one(tmp_path):
 # Checksums the listing gets wrong
 ###
 def test_a_listed_checksum_of_an_empty_file_is_ignored(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     # As Humble lists some files: the right size, the checksums of nothing
     struct = real_struct("two.pdf")
     struct["sha1"] = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
@@ -1072,9 +1043,6 @@ def test_a_listed_checksum_of_an_empty_file_is_ignored(tmp_path, caplog):
 
 
 def test_the_same_wrong_bytes_twice_stop_the_retries(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     entries, pages = two_bundles()
     wrong = b"x" * len(BODIES["two.pdf"])
     fake = FakeHumble(entries, pages, bodies=dict(BODIES, **{"two.pdf": wrong}))
@@ -1118,9 +1086,6 @@ def test_human_duration():
 
 
 def test_the_runtime_is_the_last_thing_said(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     fake = FakeHumble(*two_bundles())
     library(tmp_path, fake, jobs=2).start()
     last = caplog.records[-1].getMessage()
@@ -1132,19 +1097,14 @@ def test_the_runtime_is_the_last_thing_said(tmp_path, caplog):
 
 
 def test_a_dry_run_says_how_long_it_took_without_a_download_total(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     library(tmp_path, FakeHumble(*two_bundles()), dry_run=True).start()
     last = caplog.records[-1].getMessage()
     assert last.startswith("Took ") and "downloading" not in last
 
 
 def test_the_runtime_is_said_when_a_run_fails_too(tmp_path, caplog):
-    import logging
     import pytest
 
-    caplog.set_level(logging.INFO)
     dl = library(tmp_path, FakeHumble(*two_bundles()), jobs=1)
 
     def broken():
@@ -1210,9 +1170,9 @@ def test_print_urls_goes_through_the_listener(tmp_path):
 @pytest.mark.parametrize("jobs", [1, 3])
 def test_request_stop_ends_the_run_tidily(tmp_path, jobs):
     from humblebundle_downloader.errors import (
-    RunStopped,
-    INTERRUPT_EXIT_CODE,
-)
+        INTERRUPT_EXIT_CODE,
+        RunStopped,
+    )
 
     heard = Recorder(stop_on="file_started")
     dl = library(tmp_path, FakeHumble(*two_bundles()), jobs=jobs, listener=heard)
@@ -1382,9 +1342,6 @@ def test_pause_holds_transfers_until_resumed(tmp_path):
 
 
 def test_skip_gives_up_on_one_file_and_keeps_its_part(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     heard = Controller("skip", "two.pdf")
     dl = library(tmp_path, FakeHumble(*two_bundles()), jobs=1, listener=heard)
     heard.library = dl
@@ -1401,12 +1358,9 @@ def test_skip_gives_up_on_one_file_and_keeps_its_part(tmp_path, caplog):
 # --reset-cache
 ###
 def test_reset_cache_sets_the_old_one_aside_and_downloads_nothing_again(tmp_path, caplog):
-    import logging
-
     library(tmp_path, FakeHumble(*two_bundles()), jobs=2).start()
     lib = tmp_path / "lib"
     before = json.loads((lib / ".cache.json").read_text())
-    caplog.set_level(logging.INFO)
     fake = FakeHumble(*two_bundles())
     library(tmp_path, fake, jobs=2, reset_cache=True).start()
     (aside,) = [p for p in lib.iterdir() if p.name.startswith(".cache.json.reset-")]
@@ -1542,13 +1496,10 @@ def test_by_platform_puts_each_item_under_its_kind(tmp_path):
 
 
 def test_turning_it_on_moves_what_is_there_rather_than_downloading_it(tmp_path, caplog):
-    import logging
-
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
     lib = tmp_path / "lib"
     (lib / "Mixed Bundle" / "Comic" / ".DS_Store").write_bytes(b"finder")
 
-    caplog.set_level(logging.INFO)
     dry = FakeHumble(*mixed_bundle())
     library(tmp_path, dry, jobs=1, by_platform=True, dry_run=True).start()
     assert dry.cdn_gets == []
@@ -1602,13 +1553,10 @@ def test_files_of_other_bundles_are_not_moved(tmp_path):
 
 
 def test_reorganize_moves_and_downloads_nothing(tmp_path, caplog):
-    import logging
-
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
     lib = tmp_path / "lib"
     # One file never downloaded: reorganizing must not fetch it
     (lib / "Mixed Bundle" / "Game" / "game.exe").unlink()
-    caplog.set_level(logging.INFO)
 
     fake = FakeHumble(*mixed_bundle())
     library(tmp_path, fake, jobs=1, by_platform=True, reorganize=True).start()
@@ -1648,8 +1596,6 @@ def item_with_formats():
 
 def test_an_items_other_files_move_with_it(tmp_path, caplog):
     # Older versions --update kept, and formats not chosen this run
-    import logging
-
     library(tmp_path, FakeHumble(*item_with_formats()), jobs=1).start()
     lib = tmp_path / "lib"
     old = lib / "Book Bundle" / "Comic"
@@ -1657,7 +1603,6 @@ def test_an_items_other_files_move_with_it(tmp_path, caplog):
     (old / "extras").mkdir()
     (old / "extras" / "notes.txt").write_bytes(b"notes")
 
-    caplog.set_level(logging.INFO)
     dry = FakeHumble(*item_with_formats())
     library(tmp_path, dry, jobs=1, by_platform=True, reorganize=True, dry_run=True,
             prefer_format=["pdf"]).start()
@@ -1698,14 +1643,11 @@ def test_a_split_item_sends_each_leftover_where_its_kind_went(tmp_path):
 
 
 def test_reorganize_says_what_it_left_and_not_that_nothing_downloaded(tmp_path, caplog):
-    import logging
-
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
     lib = tmp_path / "lib"
     renamed = lib / "Bundle Since Renamed" / "Item"
     renamed.mkdir(parents=True)
     (renamed / "x.pdf").write_bytes(b"x")
-    caplog.set_level(logging.INFO)
     dl = library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True)
     assert dl.watch.describe_idle is None
     dl.start()
@@ -1714,17 +1656,12 @@ def test_reorganize_says_what_it_left_and_not_that_nothing_downloaded(tmp_path, 
 
 
 def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, caplog):
-    import logging
-
-    from humblebundle_downloader.logs import FileOnly
-
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
     lib = (tmp_path / "lib").resolve()
-    caplog.set_level(logging.INFO)
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, dry_run=True,
             reorganize=True).start()
     shown = [r for r in caplog.records if r.getMessage().startswith("Would move")]
-    assert len(shown) == 3 and all(FileOnly().filter(r) for r in shown), "a dry run shows them"
+    assert len(shown) == 3 and all(r.getMessage() in on_screen(caplog) for r in shown), "a dry run shows them"
     assert "Would move {0} to {1}".format(
         lib / "Mixed Bundle" / "Comic" / "one.pdf",
         lib / "Books" / "Mixed Bundle" / "Comic" / "one.pdf") in caplog.text
@@ -1733,7 +1670,7 @@ def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, ca
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True).start()
     moved = [r for r in caplog.records if r.getMessage().startswith("Moved ")]
     assert len(moved) == 3
-    assert not any(FileOnly().filter(r) for r in moved), "kept off the screen"
+    assert not any(r.getMessage() in on_screen(caplog) for r in moved), "kept off the screen"
     assert "Moved {0} to {1}".format(
         lib / "Mixed Bundle" / "Game" / "game.exe",
         lib / "Software" / "Mixed Bundle" / "Game" / "game.exe") in caplog.text
@@ -1743,33 +1680,21 @@ def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, ca
 ###
 # What happens to which file reaches the run log, if not the screen
 ###
-def file_only_lines(caplog):
-    from humblebundle_downloader.logs import FileOnly
-
-    return [r.getMessage() for r in caplog.records if not FileOnly().filter(r)]
-
-
 def test_a_failed_downloads_part_file_removal_is_logged(tmp_path, caplog):
-    import logging
-
-    caplog.set_level(logging.INFO)
     entries, pages = one_big_file()
     fake = FakeHumble(entries, pages, bodies={"big.zip": b"q" * len(BIG)})
     library(tmp_path, fake, jobs=1, retries=0).start()
     part = (tmp_path / "lib" / "Big Bundle" / "Big Game" / "big.zip.part").resolve()
-    assert f"Removed {part}: it failed its checksum" in file_only_lines(caplog)
+    assert f"Removed {part}: it failed its checksum" in in_log_file_only(caplog)
 
 
 def test_adopted_files_are_named_in_the_log(tmp_path, caplog):
-    import logging
-
     folder = tmp_path / "lib" / "Big Bundle" / "Big Game"
     folder.mkdir(parents=True)
     (folder / "big.zip").write_bytes(BIG)
     (folder / "big.zip.part").write_bytes(b"half")
-    caplog.set_level(logging.INFO)
     library(tmp_path, FakeHumble(*one_big_file(), bodies={"big.zip": BIG}), jobs=1).start()
-    lines = file_only_lines(caplog)
+    lines = in_log_file_only(caplog)
     assert "recorded in the cache rather than downloaded: {0}".format(
         (folder / "big.zip").resolve()) in " ".join(lines)
     assert "Removed {0}, a partial download no longer needed".format(
@@ -1777,12 +1702,9 @@ def test_adopted_files_are_named_in_the_log(tmp_path, caplog):
 
 
 def test_emptied_folders_removed_after_moves_are_logged(tmp_path, caplog):
-    import logging
-
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
-    caplog.set_level(logging.INFO)
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True).start()
     lib = (tmp_path / "lib").resolve()
-    lines = file_only_lines(caplog)
+    lines = in_log_file_only(caplog)
     assert f"Removed the emptied folder {lib / 'Mixed Bundle' / 'Comic'}" in lines
     assert f"Removed the emptied folder {lib / 'Mixed Bundle'}" in lines

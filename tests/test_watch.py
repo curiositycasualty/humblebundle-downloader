@@ -35,7 +35,6 @@ def watcher(clocks):
 
 @pytest.fixture
 def heard(caplog):
-    caplog.set_level(logging.INFO)
     return caplog
 
 

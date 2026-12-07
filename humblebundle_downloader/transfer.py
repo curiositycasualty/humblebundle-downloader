@@ -9,19 +9,20 @@ import time
 
 from .errors import ChecksumMismatch, Interrupted, RepeatedMismatch, RunStopped, Skipped
 from .files import (
-    _on_disk,
-    _path_conflict,
     _coerce_size,
     _digest_of,
     _file_size,
     _much_smaller,
+    _on_disk,
+    _path_conflict,
     _remove_quietly,
     _resume_note,
     _resume_point,
     _write_resume_note,
 )
-from .formatting import plural, were, _human_size
+from .formatting import _human_size, plural, were
 from .humble_site import NotSignedIn, SignedUrl
+from .logs import to_log_file
 from .web import (
     CHUNK_SIZE,
     DOWNLOAD_TIMEOUT,
@@ -32,7 +33,6 @@ from .web import (
     _same_validator,
     _validator_for,
 )
-from .logs import to_log_file
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it

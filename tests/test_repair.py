@@ -1,7 +1,6 @@
 """hbd --fix-garbled-names, on a library laid out the way the decoding
 bug left it"""
 import json
-import logging
 import os
 import sys
 import unicodedata
@@ -81,7 +80,6 @@ def test_merging_moves_removes_copies_and_keeps_what_differs(lib):
 
 
 def test_nothing_garbled_is_said_plainly(tmp_path, caplog):
-    caplog.set_level(logging.INFO)
     (tmp_path / "Plain").mkdir()
     repair.report(repair.plan(repair.find(str(tmp_path), [("Plain", ["X"])])), str(tmp_path), False)
     assert "No garbled folder names found" in caplog.text
@@ -100,7 +98,6 @@ def test_the_command_reads_titles_from_humble_and_fixes(lib, monkeypatch, caplog
                                "subproducts": [{"human_name": p} for p in products]}
 
     monkeypatch.setattr("humblebundle_downloader.humble_site.HumbleSite", Site)
-    caplog.set_level(logging.INFO)
     monkeypatch.setattr(sys, "argv", ["hbd", "-l", str(lib), "-s", "x", "--fix-garbled-names", "--dry-run"])
     with pytest.raises(SystemExit) as done:
         cli_module.cli()
@@ -138,7 +135,6 @@ def test_a_garbled_folder_with_no_right_one_is_renamed(tmp_path):
 
 
 def test_each_file_moved_or_removed_is_logged(lib, caplog):
-    caplog.set_level(logging.INFO)
     repair.report(repair.plan(repair.find(str(lib), TITLES)), str(lib), True)
     assert "Would move {0} to {1}".format(
         lib / GARBLED_TURKIYE / "Book C" / "c.pdf", lib / TURKIYE / "Book C" / "c.pdf") in caplog.text

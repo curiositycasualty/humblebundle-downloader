@@ -26,10 +26,10 @@ import shutil
 import unicodedata
 from dataclasses import dataclass, field
 
-from .platform_folders import FOLDERS
 from .files import _clean_name
-from .formatting import plural, _human_size
+from .formatting import _human_size, plural
 from .logs import to_log_file
+from .platform_folders import FOLDERS
 
 logger = logging.getLogger("humblebundle_downloader.download_library")
 # Each file moved or removed, in full

@@ -1,5 +1,4 @@
 import json
-import logging
 import os
 import sys
 
@@ -110,7 +109,6 @@ def run_cli(monkeypatch, *args):
 
 
 def test_verify_needs_no_cookie_and_exits_by_what_it_found(downloaded, monkeypatch, caplog):
-    caplog.set_level(logging.INFO)
     assert run_cli(monkeypatch, "-l", str(downloaded), "--verify") == 0
     assert "Checked 4 files" in caplog.text and "4 unchanged" in caplog.text
     (downloaded / "Bundle One/Book One/one.pdf").write_bytes(b"x")

@@ -12,6 +12,7 @@ in mixins, one per concern:
 and the helpers they share are in errors.py, files.py and web.py.
 """
 import dataclasses
+import http.cookiejar
 import itertools
 import logging
 import os
@@ -21,16 +22,14 @@ import signal
 import sys
 import threading
 import time
-import http.cookiejar
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from . import auto_jobs
-from .platform_folders import FOLDERS
 from .auto_jobs import JobGate, JobTuner
-from .cache import CacheMixin
+from .cache import CACHE_FLUSH_SECONDS, CacheMixin
 from .errors import (
     FAILED_EXIT_CODE,
     INTERRUPT_EXIT_CODE,
@@ -40,18 +39,25 @@ from .errors import (
     RepeatedMismatch,
     RunStopped,
 )
-from .cache import CACHE_FLUSH_SECONDS
 from .events import Listener
 from .files import _file_size, _mount_hint, _remove_quietly, _write_fd
-from .formatting import plural, were, _human_duration, _human_size
+from .formatting import _human_duration, _human_size, plural, were
 from .humble_site import HumbleSite, SiteError, UrlSigner
+from .layout import LayoutMixin
+from .platform_folders import FOLDERS
 from .selection import SelectionMixin
 from .settings import Settings
 from .transfer import TransferMixin
-from .layout import LayoutMixin
 from .walk import WalkMixin
 from .watch import Watch, timing
-from .web import DOWNLOAD_TIMEOUT, RETRY_STATUSES, SITE_HOST, USER_AGENT, _jar_from_header, _looks_like_cookie_header
+from .web import (
+    DOWNLOAD_TIMEOUT,
+    RETRY_STATUSES,
+    SITE_HOST,
+    USER_AGENT,
+    _jar_from_header,
+    _looks_like_cookie_header,
+)
 
 logger = logging.getLogger(__name__)
 

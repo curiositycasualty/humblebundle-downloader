@@ -8,10 +8,16 @@ import tempfile
 import time
 
 from .errors import LibraryPathError
-from .files import _coerce_size, _file_size, _much_smaller, _remove_quietly, _resume_note
-from .formatting import plural, _human_size
-from .watch import timing
+from .files import (
+    _coerce_size,
+    _file_size,
+    _much_smaller,
+    _remove_quietly,
+    _resume_note,
+)
+from .formatting import _human_size, plural
 from .logs import to_log_file
+from .watch import timing
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it

@@ -1,4 +1,3 @@
-import logging
 import os
 import sys
 
@@ -107,7 +106,6 @@ def test_a_cookie_in_a_file_others_can_read_is_warned_about(settings, monkeypatc
     monkeypatch.setattr("humblebundle_downloader.download_library.DownloadLibrary", Library)
     monkeypatch.setattr("humblebundle_downloader.tui.can_run", lambda: False)
     monkeypatch.setattr(sys, "argv", ["hbd"])
-    caplog.set_level(logging.INFO)
     cli_module.cli()
     assert "chmod 600" in caplog.text
     os.chmod(path, 0o600)

@@ -7,6 +7,7 @@ or on whatever account the machine running it is signed in to.
 Connections to this machine itself are fine: asyncio and Textual use
 them internally.
 """
+import logging
 import socket
 
 import pytest
@@ -54,3 +55,9 @@ def no_network(monkeypatch):
 def no_settings_file(monkeypatch):
     """Tests never read the settings of whoever runs them"""
     monkeypatch.setenv("HBD_CONFIG", "")
+
+
+@pytest.fixture(autouse=True)
+def log_lines_at_info(caplog):
+    """Every test sees what a run logs: hbd has no levels below INFO"""
+    caplog.set_level(logging.INFO)

@@ -24,12 +24,12 @@ Everything is turned into the shape the old order api returned, so the
 rest of the tool (filters, format preference, the cache, verification)
 works on it unchanged.
 """
-import re
-import json
-import time
-import logging
 import datetime
+import json
+import logging
+import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from .formatting import plural
