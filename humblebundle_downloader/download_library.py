@@ -11,6 +11,7 @@ in mixins, one per concern:
 
 and the helpers they share are in errors.py, files.py and web.py.
 """
+import dataclasses
 import itertools
 import logging
 import os
@@ -45,6 +46,7 @@ from .files import _file_size, _mount_hint, _remove_quietly, _write_fd
 from .formatting import plural, were, _human_duration, _human_size
 from .humble_site import HumbleSite, SiteError, UrlSigner
 from .selection import SelectionMixin
+from .settings import Settings
 from .transfer import TransferMixin
 from .layout import LayoutMixin
 from .walk import WalkMixin
@@ -75,38 +77,20 @@ SHUTDOWN_GRACE = 300
 
 
 class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, CacheMixin):
-    def __init__(
-        self,
-        library_path,
-        cookie_path=None,
-        cookie_auth=None,
-        ext_include=None,
-        ext_exclude=None,
-        platform_include=None,
-        prefer_format=None,
-        purchase_keys=None,
-        trove=False,
-        vault=False,
-        update=False,
-        dry_run=False,
-        print_urls=False,
-        print_checksums=False,
-        accept_smaller=False,
-        jobs=1,
-        retries=5,
-        verify=True,
-        shutdown_grace=None,
-        log_skipped=True,
-        listener=None,
-        reset_cache=False,
-        by_platform=False,
-        reorganize=False,
-    ):
+    def __init__(self, library_path, settings=None, listener=None, **options):
+        """library_path, and what the run is asked to do: a Settings, or
+        its fields as keyword arguments (see settings.py)"""
+        if settings is None:
+            settings = Settings(**options)
+        elif options:
+            raise TypeError("give a Settings or options, not both")
+        self.settings = settings
+        # Each option is read as self.<name> throughout the engine
+        for option in dataclasses.fields(settings):
+            setattr(self, option.name, getattr(settings, option.name))
         self.library_path = library_path
-        # "auto" runs as many workers as it might ever want, and a gate
-        # lets the number it has settled on download at once
-        self.auto_jobs = isinstance(jobs, str) and jobs.lower() == "auto"
-        self.jobs = auto_jobs.MAXIMUM if self.auto_jobs else max(1, int(jobs))
+        # With jobs "auto", a gate lets the number the tuner has settled
+        # on download at once
         self._gate = JobGate(auto_jobs.START if self.auto_jobs else self.jobs)
         self._tuner = JobTuner() if self.auto_jobs else None
         self._tuner_thread = None
@@ -125,19 +109,11 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         self._rereading = {}
         # Ties between files of one size go to the first queued
         self._job_seq = itertools.count()
-        self.retries = max(0, int(retries))
-        # Checked against what the api says, when it says anything
-        self.verify = verify
-        # Whether every file a filter passes over is announced
-        self.log_skipped = log_skipped
-        # Start from an empty cache, setting the old one aside
-        self.reset_cache = reset_cache
-        # How long a first Ctrl-C waits for transfers in flight. Read
-        # from the module default when not given, so it stays one place
-        # to change for anyone embedding this
+        # Read from the module default when not given, so it stays one
+        # place to change for anyone embedding this
         self.shutdown_grace = max(
             0.0,
-            float(SHUTDOWN_GRACE if shutdown_grace is None else shutdown_grace),
+            float(SHUTDOWN_GRACE if self.shutdown_grace is None else self.shutdown_grace),
         )
         # Whoever is showing the run. The engine only ever tells it what
         # happened (see events.py); how that looks is up to it
@@ -182,35 +158,6 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         self._claimed = set()
         self._claim_lock = threading.Lock()
 
-        self.ext_include = (
-            [] if ext_include is None else list(map(str.lower, ext_include))
-        )
-        self.ext_exclude = (
-            [] if ext_exclude is None else list(map(str.lower, ext_exclude))
-        )
-
-        if platform_include is None or "all" in platform_include:
-            # if 'all', then do not need to use this check
-            platform_include = []
-        self.platform_include = list(map(str.lower, platform_include))
-
-        # Ordered: the first format with a match wins, so the last entry
-        # acts as the default
-        self.prefer_format = (
-            []
-            if prefer_format is None
-            else [ext.lower().lstrip(".") for ext in prefer_format]
-        )
-
-        self.purchase_keys = purchase_keys
-        self.trove = trove
-        self.vault = vault
-        self.update = update
-        self.dry_run = dry_run
-        self.print_urls = print_urls
-        self.print_checksums = print_checksums
-        # Whether a much smaller new version may replace a file on disk
-        self.accept_smaller = accept_smaller
         # (path, size before, size now, "downloaded" or "kept") for every
         # file much smaller than it was, for the end of the run
         self.smaller_files = []
@@ -227,10 +174,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         # bundles are keyed by new ids, so no old cache entry matches
         self.adopted_count = 0
         # Files moved into (or out of) platform folders, for --by-platform
-        self.by_platform = bool(by_platform)
         self.relocated_count = 0
-        # --reorganize: only move files into this run's layout
-        self.reorganize = bool(reorganize)
         if self.reorganize:
             # Nothing is meant to download, so "nothing has downloaded
             # for a minute" says nothing
@@ -250,6 +194,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         self._signer = None
 
         self.session = self._configure_session(requests.Session())
+        cookie_path, cookie_auth = self.cookie_path, self.cookie_auth
         if cookie_path:
             try:
                 cookie_jar = http.cookiejar.MozillaCookieJar(cookie_path)

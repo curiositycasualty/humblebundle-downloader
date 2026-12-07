@@ -625,6 +625,7 @@ def cli():
     jobs = resolve_jobs(cli_args)
 
     from .download_library import DownloadLibrary, LibraryPathError, FAILED_EXIT_CODE
+    from .settings import Settings
     from .humble_site import SiteError
 
     from .tui import can_run
@@ -635,30 +636,7 @@ def cli():
 
     try:
         library = DownloadLibrary(
-            cli_args.library_path,
-            cookie_path=cli_args.cookie_file,
-            cookie_auth=cli_args.session_auth,
-            ext_include=cli_args.include,
-            ext_exclude=cli_args.exclude,
-            platform_include=cli_args.platform,
-            prefer_format=cli_args.prefer_format,
-            purchase_keys=cli_args.keys,
-            trove=cli_args.trove,
-            vault=cli_args.vault,
-            update=cli_args.update,
-            by_platform=cli_args.by_platform,
-            reorganize=cli_args.reorganize,
-            dry_run=cli_args.dry_run,
-            print_urls=cli_args.print_urls,
-            print_checksums=cli_args.print_checksums,
-            accept_smaller=cli_args.accept_smaller,
-            jobs=jobs,
-            retries=cli_args.retries,
-            verify=not cli_args.no_verify,
-            shutdown_grace=cli_args.exit_timeout,
-            log_skipped=not cli_args.hide_skipped,
-            reset_cache=cli_args.reset_cache,
-            listener=listener,
+            cli_args.library_path, Settings.from_cli(cli_args, jobs), listener=listener
         )
         if interactive:
             from . import tui
