@@ -1445,3 +1445,37 @@ def test_no_signed_url_is_reported_as_that(tmp_path):
     dl.start()
     reasons = {reason for _, reason in dl.failed_files}
     assert reasons == {"Humble gave no download url for it"}
+
+
+###
+# A run ends by itself when the queue was full as the walk finished
+###
+def test_a_run_finishes_when_the_queue_was_full_at_the_end_of_the_walk(tmp_path):
+    names = ["file{0:02d}.pdf".format(n) for n in range(20)]
+    bodies = {name: name.encode() * 50 for name in names}
+    entries = [entry("e1", "b1", "Many", "Bundle")]
+    pages = {"/home/library/b1": bundle_page("b1", "Bundle", entitlement(
+        "e1", "Many", download("k1", "ebook", *[real_struct(n, body=bodies[n]) for n in names])))}
+    fake = FakeHumble(entries, pages, bodies=bodies)
+    original = CdnResponse.iter_content
+
+    def slow(self, chunk_size=4096):
+        # Slow enough that the queue (2 workers: 8 places) is still full
+        # when the walk has queued the last of the twenty
+        time.sleep(0.05)
+        return original(self, chunk_size)
+
+    dl = library(tmp_path, fake, jobs=2)
+    CdnResponse.iter_content = slow
+    try:
+        runner = threading.Thread(target=dl.start, daemon=True)
+        runner.start()
+        runner.join(timeout=20)
+        hung = runner.is_alive()
+    finally:
+        CdnResponse.iter_content = original
+        if runner.is_alive():
+            dl._stop.set()
+            runner.join(timeout=5)
+    assert len(files_under(tmp_path / "lib")) == 20
+    assert not hung, "the run hung after its last download"

@@ -444,3 +444,19 @@ def test_skipped_files_show_in_the_totals():
     snap = state.snapshot()
     assert snap.skipped == 1 and snap.failed == 0 and snap.expected == 1
     assert "(1 skipped)" in plain(tui.transfers_block(snap, 100, "fish", 0))[-1]
+
+
+def test_the_status_line_counts_what_is_waiting_and_says_when_finishing():
+    state = RunState()
+    state.downloads_started(2)
+    for _ in range(5):
+        state.file_queued()
+    state.file_started("a", 10)
+    state.traversal_finished()
+    line = tui.status_line(state.snapshot(), 120).plain
+    assert line.startswith("Downloading · 4 waiting to start")
+    state.file_finished("a")
+    for name in "bcde":
+        state.file_started(name, 10)
+        state.file_finished(name)
+    assert tui.status_line(state.snapshot(), 120).plain.startswith("Finishing up")

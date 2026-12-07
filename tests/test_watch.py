@@ -265,3 +265,25 @@ def test_downloads_read_64_kib_at_a_time_and_say_where_the_time_went(tmp_path, h
     finished = [line for line in lines(heard) if " downloaded, " in line]
     assert finished and all("waiting on the network" in line and "writing to the drive" in line
                             for line in finished)
+
+
+def test_a_minute_with_nothing_downloading_says_what_the_run_waits_on(watcher, clocks, heard):
+    watcher.describe_idle = lambda: "3 files waiting to start, 0 download slots in use"
+    watcher._last_report = clocks.mono
+    watcher._idle_since = clocks.mono
+    mono, wall = clocks.mono, clocks.wall
+    clocks.pass_time(61)
+    watcher.look(mono, wall)
+    said = [r.getMessage() for r in heard.records if r.name != watch.TIMING]
+    assert said[-1] == "Nothing has downloaded for 1m 01s: 3 files waiting to start, 0 download slots in use"
+
+
+def test_a_busy_minute_says_nothing_of_the_kind(watcher, clocks, heard):
+    watcher.describe_idle = lambda: "should not be said"
+    flow = watcher.begin("a.pdf")
+    watcher._last_report = clocks.mono
+    mono, wall = clocks.mono, clocks.wall
+    clocks.pass_time(61)
+    watcher.data(flow, 100)
+    watcher.look(mono, wall)
+    assert not [r for r in heard.records if "Nothing has downloaded" in r.getMessage()]

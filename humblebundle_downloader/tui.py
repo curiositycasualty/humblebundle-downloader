@@ -213,7 +213,15 @@ def totals_row(snap, width):
 
 
 def status_line(snap, width):
-    parts = [Text(snap.phase, style="bold yellow" if snap.stopping else "bold")]
+    phase = snap.phase
+    in_flight = sum(1 for transfer in snap.slots if transfer is not None)
+    waiting = max(0, snap.expected - snap.done - snap.failed - in_flight) if snap.walk_done else 0
+    if phase == "Downloading" and snap.walk_done and not in_flight and not waiting:
+        # Everything is done but the run's own wrapping up
+        phase = "Finishing up"
+    parts = [Text(phase, style="bold yellow" if snap.stopping else "bold")]
+    if waiting:
+        parts.append(Text("{0} waiting to start".format(waiting)))
     if snap.bundles:
         parts.append(Text("{0} bundles checked".format(snap.bundles)))
     if snap.jobs:

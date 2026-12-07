@@ -72,6 +72,13 @@ The interface is new, and the engine underneath no longer draws anything itself.
 - Downloads read 64 KiB at a time rather than 4 KiB, which costs a fraction of the Python per byte,
   and the log file splits each download's time between waiting on the network and writing to the
   drive, per file and once a minute, so a speed ceiling shows which of the two it is
+- A run no longer hangs after its last download. When the walk finished, each worker was sent a
+  sentinel by a put that gives up on a full queue, and the queue is usually full then; a worker
+  left without one waited for work forever, keeping the run open with nothing happening and
+  nothing said until Ctrl+C. Workers now also stop at an empty queue once everything is queued
+- A minute with nothing downloading says what the run is waiting on (files queued, slots in use,
+  workers, the walk, a pause, Humble holding off), and the status line counts the files waiting
+  to start and says "Finishing up" once nothing is left
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

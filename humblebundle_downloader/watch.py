@@ -95,6 +95,10 @@ class Watch:
         self._report_waits = {}
         # Paused by hand: quiet then is not a stall
         self.paused = False
+        # What the run is waiting on when nothing downloads: a function
+        # the engine supplies, returning a sentence
+        self.describe_idle = None
+        self._idle_since = None
 
     def set_paused(self, paused):
         self.paused = paused
@@ -112,6 +116,7 @@ class Watch:
         flow = Flow(name, now, queued_wait, connect, already, already, now, now)
         with self._lock:
             self.flows[name] = flow
+            self._idle_since = None
         return flow
 
     def data(self, flow, total):
@@ -148,6 +153,8 @@ class Watch:
     def end(self, name):
         with self._lock:
             flow = self.flows.pop(name, None)
+            if not self.flows:
+                self._idle_since = self.clock()
         if flow is not None and flow.stalled_since is not None:
             flow.stalled += self.clock() - flow.stalled_since
             flow.stalled_since = None
@@ -185,6 +192,7 @@ class Watch:
             return
         self._stop.clear()
         self._last_report = self.clock()
+        self._idle_since = self._last_report
         self._thread = threading.Thread(target=self._run, name="hbd-watch", daemon=True)
         self._thread.start()
 
@@ -247,8 +255,23 @@ class Watch:
         self._last_report = now
         with self._lock:
             flows = list(self.flows.values())
-        if not flows or elapsed <= 0:
+            idle_since = self._idle_since
+        if not flows:
             self._report_bytes = {}
+            self._report_waits = {}
+            # Nothing downloading for a while is worth saying, on screen
+            # too: silence while the run does not end is what makes a
+            # wait look like a hang
+            if idle_since is not None and now - idle_since >= self.report_every and self.describe_idle:
+                try:
+                    said = self.describe_idle()
+                except Exception:
+                    said = None
+                if said:
+                    logger.info("Nothing has downloaded for {0}: {1}".format(
+                        _human_duration(now - idle_since), said))
+            return
+        if elapsed <= 0:
             return
         rates = []
         network = disk = 0.0

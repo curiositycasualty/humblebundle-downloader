@@ -106,6 +106,11 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         self._tuner = JobTuner() if self.auto_jobs else None
         self._tuner_thread = None
         self._tuner_stop = threading.Event()
+        # Set once the walk has queued everything: a worker that finds
+        # the queue empty after that is done. Not left to the sentinels
+        # alone, which cannot be delivered into a full queue
+        self._no_more_jobs = threading.Event()
+        self._walk_done = False
         # Every byte any worker writes, for the tuner to measure with
         self._bytes_moved = 0
         self._bytes_lock = threading.Lock()
@@ -143,6 +148,7 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         self._cache_stats = {"writes": 0, "total": 0.0, "longest": 0.0}
         # Where the run's time goes, for the log file (see watch.py)
         self.watch = Watch()
+        self.watch.describe_idle = self._describe_idle
         self._thread_local = threading.local()
 
         # A 429 seen by any one worker pauses all of them: retrying per
@@ -369,6 +375,7 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 # Everything is queued, so the totals have a real
                 # denominator now and can show a bar
                 self.events.traversal_finished()
+                self._walk_done = True
 
                 # A stop asked for from outside gets the same bounded
                 # wait as a Ctrl-C: transfers stop at their next chunk,
@@ -673,6 +680,7 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 "Downloading with {jobs} parallel jobs".format(jobs=self.jobs)
             )
 
+        self._no_more_jobs.clear()
         # Bounded, so traversal cannot run far ahead of the downloads
         self._queue = queue.Queue(maxsize=self.jobs * 4)
         for _ in range(self.jobs):
@@ -743,11 +751,16 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             self._announce_downloads_finished()
             return
 
+        # Everything is queued. A worker stops at the first empty get()
+        # from now on, sentinel or no: when the walk ends the queue is
+        # usually full, a sentinel put then fails, and a worker left
+        # without one used to wait for work forever, holding the run
+        # open with nothing happening and nothing said
+        self._no_more_jobs.set()
         for _ in self._workers:
             try:
                 self._queue.put_nowait(None)
             except queue.Full:
-                # Workers time out on get() and notice _stop anyway
                 pass
 
         deadline = None if timeout is None else time.time() + timeout
@@ -774,6 +787,31 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 )
             )
             self._hard_exit()
+
+    def _describe_idle(self):
+        """What the run is waiting on, when nothing is downloading"""
+        waiting = self._queue.qsize() if self._queue is not None else 0
+        workers = sum(1 for worker in self._workers if worker.is_alive())
+        parts = [
+            "{0} file{1} waiting to start".format(waiting, "" if waiting == 1 else "s"),
+            "{0} download slot{1} in use".format(self._gate.active, "" if self._gate.active == 1 else "s"),
+            "{0} worker{1} running".format(workers, "" if workers == 1 else "s"),
+        ]
+        if self._walk_done:
+            parts.append("the library walk is done")
+        else:
+            parts.append("the library walk is checking {0}".format(
+                getattr(self, "_current_bundle", None) or "the library"))
+        if self._paused.is_set():
+            parts.append("paused (press p to carry on)")
+        if self._cooldown_until_text():
+            parts.append(self._cooldown_until_text())
+        return ", ".join(parts)
+
+    def _cooldown_until_text(self):
+        until = getattr(self, "_cooldown_until", 0) or 0
+        left = until - time.time()
+        return "held off by Humble for {0:.0f}s more".format(left) if left > 0 else ""
 
     def _announce_downloads_finished(self):
         if self._downloads_announced:
@@ -813,7 +851,7 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 # sentinel cannot be delivered past a full queue
                 job = self._queue.get(timeout=0.25)
             except queue.Empty:
-                if self._stop.is_set():
+                if self._stop.is_set() or self._no_more_jobs.is_set():
                     return
                 continue
 
