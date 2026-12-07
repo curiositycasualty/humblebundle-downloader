@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 from .platform_folders import FOLDERS
 from .files import _clean_name
-from .formatting import _human_size
+from .formatting import plural, _human_size
 from .logs import to_log_file
 
 logger = logging.getLogger("humblebundle_downloader.download_library")
@@ -218,11 +218,11 @@ def report(the_plan, library_path, dry_run):
     for source, target in the_plan.merges:
         logger.info("{verb} {wrong} into {right}".format(verb=verb, wrong=shown(source), right=shown(target)))
     logger.info(
-        "{moves} file{s1} {moved}, {copies} cop{s2} {removed} ({freed}), "
+        "{moves} {moved}, {copies} {removed} ({freed}), "
         "{conflicts} left alone because they differ from the file already there".format(
-            moves=len(the_plan.moves), s1="" if len(the_plan.moves) == 1 else "s",
+            moves=plural(len(the_plan.moves), "file"),
             moved="to move" if dry_run else "moved",
-            copies=len(the_plan.copies), s2="y" if len(the_plan.copies) == 1 else "ies",
+            copies=plural(len(the_plan.copies), "copy", "copies"),
             removed="to remove" if dry_run else "removed",
             freed=_human_size(the_plan.freed),
             conflicts=len(the_plan.conflicts)))

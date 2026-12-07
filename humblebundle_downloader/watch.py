@@ -23,7 +23,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from .formatting import _human_duration, _human_size
+from .formatting import plural, _human_duration, _human_size
 from .logs import to_log_file
 
 timing = to_log_file("timing")
@@ -168,10 +168,10 @@ class Watch:
             parts[-1] += " ({0} waiting on the network, {1} writing to the drive)".format(
                 _seconds(flow.network), _seconds(flow.disk))
         if flow.stalls:
-            parts[-1] += " ({0} stall{1}, {2} with no data)".format(
-                flow.stalls, "" if flow.stalls == 1 else "s", _seconds(flow.stalled))
+            parts[-1] += " ({0}, {1} with no data)".format(
+                plural(flow.stalls, "stall"), _seconds(flow.stalled))
         if flow.resets:
-            parts.append("{0} reconnection{1}".format(flow.resets, "" if flow.resets == 1 else "s"))
+            parts.append(plural(flow.resets, "reconnection"))
         if ok:
             parts.append("finishing {0}{1}".format(
                 _seconds(finishing),
@@ -298,11 +298,11 @@ class Watch:
         if not (self.sleeps or self.stall_count or self.reset_count):
             timing.info("No stalls, reconnections or sleeps this run")
             return
-        timing.info("This run: {stalls} stall{s1}, {resets} reconnection{s2}, {sleeps}".format(
-            stalls=self.stall_count, s1="" if self.stall_count == 1 else "s",
-            resets=self.reset_count, s2="" if self.reset_count == 1 else "s",
-            sleeps=("asleep {0} time{1}, {2} in all".format(
-                len(self.sleeps), "" if len(self.sleeps) == 1 else "s",
+        timing.info("This run: {stalls}, {resets}, {sleeps}".format(
+            stalls=plural(self.stall_count, "stall"),
+            resets=plural(self.reset_count, "reconnection"),
+            sleeps=("asleep {0}, {1} in all".format(
+                plural(len(self.sleeps), "time"),
                 _human_duration(sum(s for s, _ in self.sleeps)))
                 if self.sleeps else "never asleep")))
 

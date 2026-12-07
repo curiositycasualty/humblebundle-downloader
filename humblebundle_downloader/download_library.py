@@ -42,7 +42,7 @@ from .errors import (
 from .cache import CACHE_FLUSH_SECONDS
 from .events import Listener
 from .files import _file_size, _mount_hint, _remove_quietly, _write_fd
-from .formatting import _human_duration, _human_size
+from .formatting import plural, were, _human_duration, _human_size
 from .humble_site import HumbleSite, SiteError, UrlSigner
 from .selection import SelectionMixin
 from .transfer import TransferMixin
@@ -457,8 +457,8 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
 
         if self.failed_files:
             logger.error(
-                "{count} file(s) could not be downloaded, and will be tried "
-                "again next run:".format(count=len(self.failed_files))
+                "{files} could not be downloaded, and will be tried "
+                "again next run:".format(files=plural(len(self.failed_files), "file"))
             )
             for local_file, reason in self.failed_files[:FAILURES_LISTED]:
                 logger.error(
@@ -478,10 +478,12 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
 
         if self.stale_listings:
             logger.warning(
-                "{count} file(s) were a different version from the one "
-                "Humble lists, so did not match its checksums. They were "
-                "kept, and their own checksums recorded in the cache".format(
-                    count=self.stale_listings
+                "{files} {were} a different version from the one Humble "
+                "lists, so did not match its checksums, and {were} kept, with "
+                "{its} own checksums recorded in the cache".format(
+                    files=plural(self.stale_listings, "file"),
+                    were=were(self.stale_listings),
+                    its="its" if self.stale_listings == 1 else "their",
                 )
             )
 
@@ -495,11 +497,11 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             )
         if self.relocated_count:
             logger.info(
-                "{count} file(s) {verb} {how} the {folders} folders, as "
+                "{files} {verb} {how} the {folders} folders, as "
                 "--by-platform is {state}{listed}".format(
                     listed="" if self.dry_run else ". Each is listed in this run's log",
-                    count=self.relocated_count,
-                    verb="would be moved" if self.dry_run else "were moved",
+                    files=plural(self.relocated_count, "file"),
+                    verb="would be moved" if self.dry_run else were(self.relocated_count) + " moved",
                     how="into" if self.by_platform else "out of",
                     folders=", ".join(FOLDERS),
                     state="on" if self.by_platform else "off",
@@ -508,22 +510,24 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
 
         if self.adopted_count:
             logger.info(
-                "{count} file(s) were already on disk at the right size and "
-                "were recorded in the cache rather than downloaded "
-                "again".format(count=self.adopted_count)
+                "{files} {were} already on disk at the right size, so "
+                "recorded in the cache rather than downloaded again".format(
+                    files=plural(self.adopted_count, "file"), were=were(self.adopted_count))
             )
 
         if self._throttled_count:
             logger.warning(
-                "Throttled {count} time(s) during this run. Lower --jobs "
-                "if it keeps happening".format(count=self._throttled_count)
+                "Throttled {times} during this run. Lower --jobs "
+                "if it keeps happening".format(times=plural(self._throttled_count, "time"))
             )
 
         if self.skipped_orders:
             logger.warning(
-                "{count} order(s) were skipped and nothing from them was "
+                "{orders} {were} skipped and nothing from {them} was "
                 "checked: {keys}".format(
-                    count=len(self.skipped_orders),
+                    orders=plural(len(self.skipped_orders), "order"),
+                    were=were(len(self.skipped_orders)),
+                    them="it" if len(self.skipped_orders) == 1 else "them",
                     keys=" ".join(self.skipped_orders),
                 )
             )
@@ -833,9 +837,9 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             # A transfer is wedged somewhere uninterruptible. The user
             # asked to stop, so stop
             logger.warning(
-                "{count} download(s) did not stop within {grace}s, "
+                "{downloads} did not stop within {grace}s, "
                 "quitting anyway".format(
-                    count=len(stubborn), grace=timeout
+                    downloads=plural(len(stubborn), "download"), grace=timeout
                 )
             )
             self._hard_exit()
@@ -872,21 +876,23 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             return
         total = sum(count for _, count in counts)
         logger.info(
-            "{total} file(s) in {n} folder(s) were left where they are: Humble no longer lists "
-            "them under the same bundle and item names (bundles or items renamed since, or "
+            "{files} in {folders} {were} left where {they}: Humble no longer lists "
+            "{them} under the same bundle and item names (bundles or items renamed since, or "
             "versions it no longer lists). The folders are listed in the run log".format(
-                total=total, n=len(counts)))
+                files=plural(total, "file"), folders=plural(len(counts), "folder"),
+                were=were(total), they="it is" if total == 1 else "they are",
+                them="it" if total == 1 else "them"))
         for root, count in counts:
-            timing.info("Left behind: {0} file(s) in {1}".format(count, root))
+            timing.info("Left behind: {0} in {1}".format(plural(count, "file"), root))
 
     def _describe_idle(self):
         """What the run is waiting on, when nothing is downloading"""
         waiting = self._queue.qsize() if self._queue is not None else 0
         workers = sum(1 for worker in self._workers if worker.is_alive())
         parts = [
-            "{0} file{1} waiting to start".format(waiting, "" if waiting == 1 else "s"),
-            "{0} download slot{1} in use".format(self._gate.active, "" if self._gate.active == 1 else "s"),
-            "{0} worker{1} running".format(workers, "" if workers == 1 else "s"),
+            plural(waiting, "file") + " waiting to start",
+            plural(self._gate.active, "download slot") + " in use",
+            plural(workers, "worker") + " running",
         ]
         if self._walk_done:
             parts.append("the library walk is done")
@@ -896,8 +902,8 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         with self._notice_lock:
             rereading = list(self._rereading.values())
         if rereading:
-            parts.append("re-reading {n} partly downloaded file{s} to check {them} ({done} of {size})".format(
-                n=len(rereading), s="" if len(rereading) == 1 else "s",
+            parts.append("re-reading {files} to check {them} ({done} of {size})".format(
+                files=plural(len(rereading), "partly downloaded file"),
                 them="it" if len(rereading) == 1 else "them",
                 done=_human_size(sum(r[0] for r in rereading)),
                 size=_human_size(sum(r[1] for r in rereading))))

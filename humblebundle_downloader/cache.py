@@ -9,7 +9,7 @@ import time
 
 from .errors import LibraryPathError
 from .files import _coerce_size, _file_size, _much_smaller, _remove_quietly, _resume_note
-from .formatting import _human_size
+from .formatting import plural, _human_size
 from .watch import timing
 from .logs import to_log_file
 
@@ -254,9 +254,9 @@ class CacheMixin:
 
         if dropped:
             logger.warning(
-                "Ignoring {dropped} unreadable entr{plural} in the cache; "
-                "those files will be downloaded again".format(
-                    dropped=dropped, plural="y" if dropped == 1 else "ies"
+                "Ignoring {entries} in the cache; those files will be "
+                "downloaded again".format(
+                    entries=plural(dropped, "unreadable entry", "unreadable entries")
                 )
             )
         return usable

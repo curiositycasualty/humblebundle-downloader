@@ -505,7 +505,7 @@ def test_a_newer_file_than_the_listing_is_kept_not_retried(tmp_path, caplog):
     assert entry["sha1"] == hashlib.sha1(NEWER).hexdigest()
     assert dl.stale_listings == 1
     assert "not the version Humble lists" in caplog.text
-    assert "1 file(s) were a different version" in caplog.text
+    assert "1 file was a different version" in caplog.text
 
 
 def test_a_damaged_file_at_the_listed_size_is_still_rejected(tmp_path):
@@ -618,7 +618,7 @@ def test_a_file_the_server_does_not_have_is_a_named_failure(tmp_path, caplog):
     assert [(os.path.basename(p), why) for p, why in dl.failed_files] == [
         ("one.epub", "the server answered http 404")
     ]
-    assert "1 file(s) could not be downloaded" in caplog.text
+    assert "1 file could not be downloaded" in caplog.text
     assert os.path.join("Bundle One", "Book One", "one.epub") in caplog.text
     assert "b1:one.epub" not in cache_of(tmp_path)
     assert "b1:one.pdf" in cache_of(tmp_path)
@@ -906,7 +906,7 @@ def test_a_new_download_much_smaller_than_listed_is_reported(tmp_path, caplog):
     dl = library(tmp_path, fake, jobs=1, purchase_keys=["b1"])
     dl.start()
     assert [(os.path.basename(p), kind) for p, _, _, kind in dl.smaller_files] == [("two.pdf", "downloaded")]
-    assert "1 file(s) arrived much smaller than Humble lists" in caplog.text
+    assert "1 file arrived much smaller than Humble lists" in caplog.text
     assert [r[0] for r in report_rows(tmp_path)] == [os.path.join("Bundle One", "Book Two", "two.pdf")]
 
 
@@ -1552,7 +1552,7 @@ def test_turning_it_on_moves_what_is_there_rather_than_downloading_it(tmp_path, 
     dry = FakeHumble(*mixed_bundle())
     library(tmp_path, dry, jobs=1, by_platform=True, dry_run=True).start()
     assert dry.cdn_gets == []
-    assert "3 file(s) would be moved into the Books" in caplog.text
+    assert "3 files would be moved into the Books" in caplog.text
     assert files_under(lib)[0].startswith("Mixed Bundle/")
 
     again = FakeHumble(*mixed_bundle())
@@ -1565,7 +1565,7 @@ def test_turning_it_on_moves_what_is_there_rather_than_downloading_it(tmp_path, 
     ]
     assert not (lib / "Mixed Bundle").exists(), "emptied folders are removed"
     assert cache_of(tmp_path)["b1:game.exe"]["path"] == "Software/Mixed Bundle/Game/game.exe"
-    assert "3 file(s) were moved into the Books" in caplog.text
+    assert "3 files were moved into the Books" in caplog.text
 
     # And back out again when it is turned off
     back = FakeHumble(*mixed_bundle())
@@ -1618,7 +1618,7 @@ def test_reorganize_moves_and_downloads_nothing(tmp_path, caplog):
         "Books/Mixed Bundle/Comic/one.pdf",
     ]
     assert not (lib / "Software").exists(), "no empty folders for what is not there"
-    assert "2 file(s) were moved into the Books" in caplog.text
+    assert "2 files were moved into the Books" in caplog.text
 
     caplog.clear()
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True).start()
@@ -1661,7 +1661,7 @@ def test_an_items_other_files_move_with_it(tmp_path, caplog):
     dry = FakeHumble(*item_with_formats())
     library(tmp_path, dry, jobs=1, by_platform=True, reorganize=True, dry_run=True,
             prefer_format=["pdf"]).start()
-    assert "4 file(s) would be moved" in caplog.text
+    assert "4 files would be moved" in caplog.text
 
     library(tmp_path, FakeHumble(*item_with_formats()), jobs=1, by_platform=True,
             reorganize=True, prefer_format=["pdf"]).start()
@@ -1709,8 +1709,8 @@ def test_reorganize_says_what_it_left_and_not_that_nothing_downloaded(tmp_path, 
     dl = library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True)
     assert dl.watch.describe_idle is None
     dl.start()
-    assert "1 file(s) in 1 folder(s) were left where they are" in caplog.text
-    assert "Left behind: 1 file(s) in " + str(renamed.parent) in caplog.text
+    assert "1 file in 1 folder was left where it is" in caplog.text
+    assert "Left behind: 1 file in " + str(renamed.parent) in caplog.text
 
 
 def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, caplog):

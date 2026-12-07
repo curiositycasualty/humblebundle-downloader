@@ -10,7 +10,7 @@ import parsel
 
 from .platform_folders import FOLDERS, folder_for, same_path, without_platform_folder
 from .files import _clean_name, _coerce_size, _on_disk, _remove_quietly
-from .formatting import _human_size
+from .formatting import plural, were, _human_size
 from .humble_site import SignedUrl
 from .models import ASMJS, EXTERNAL, FILE, Order
 from .logs import to_log_file
@@ -164,7 +164,7 @@ class WalkMixin:
                     )
                 else:
                     logger.info(
-                        "No downloadable url(s) found: {bundle_title}/{product_title}".format(
+                        "No downloadable urls found: {bundle_title}/{product_title}".format(
                             bundle_title=bundle_title, product_title=product_title
                         )
                     )
@@ -401,31 +401,33 @@ class WalkMixin:
             bundles.items(), key=lambda item: item[1][0], reverse=True
         ):
             logger.info(
-                "{size:>10}  {files:>4} file(s)  {bundle}".format(
+                "{size:>10}  {files:>10}  {bundle}".format(
                     size=_human_size(bundle_size),
-                    files=bundle_files,
+                    files=plural(bundle_files, "file"),
                     bundle=bundle or "Unknown bundle",
                 )
             )
 
         logger.info("-" * 60)
         logger.info(
-            "{files} file(s) to download, {size} ({raw:,} bytes)".format(
-                files=len(self.pending_downloads),
+            "{files} to download, {size} ({raw:,} bytes)".format(
+                files=plural(len(self.pending_downloads), "file"),
                 size=_human_size(total_size),
                 raw=total_size,
             )
         )
         if unknown_count > 0:
             logger.info(
-                "{count} of those file(s) did not report a size, so the "
+                "{count} of those did not report a size, so the "
                 "real total will be larger".format(count=unknown_count)
             )
         if self.unexpanded_asmjs > 0:
             logger.info(
-                "{count} asm.js game(s) were not sized: their data files "
+                "{games} {were} not sized: their data files "
                 "are only listed inside the game page, which a dry run "
-                "does not download".format(count=self.unexpanded_asmjs)
+                "does not download".format(
+                    games=plural(self.unexpanded_asmjs, "asm.js game"),
+                    were=were(self.unexpanded_asmjs))
             )
 
     def _check_cache_and_download(
@@ -674,9 +676,7 @@ class WalkMixin:
         repeated = len(keys) - len(unique)
         if repeated:
             logger.info(
-                "Ignoring {repeated} repeated purchase key(s)".format(
-                    repeated=repeated
-                )
+                "Ignoring {keys}".format(keys=plural(repeated, "repeated purchase key"))
             )
         return unique
 

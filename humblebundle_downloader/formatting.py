@@ -12,6 +12,17 @@ def _human_size(num_bytes):
         size /= 1024
 
 
+def plural(count, word, many=None):
+    """"1 file", "3 files". `many` for a word that does not just take
+    an s: plural(n, "copy", "copies")"""
+    return "{0} {1}".format(count, word if count == 1 else (many or word + "s"))
+
+
+def were(count):
+    """The verb to go with plural(count, ...)"""
+    return "was" if count == 1 else "were"
+
+
 def _human_duration(seconds):
     """1h 02m 03s, 4m 05s or 6s"""
     seconds = int(round(seconds))

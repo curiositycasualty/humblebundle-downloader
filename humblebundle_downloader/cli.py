@@ -5,6 +5,7 @@ import argparse
 
 import requests
 
+from .formatting import plural
 from .progress_styles import PROGRESS_STYLES, DEFAULT_PROGRESS_STYLE
 
 logger = logging.getLogger(__name__)
@@ -423,7 +424,7 @@ def run_fix_names(cli_args):
         if dry_run or not the_plan.merges:
             break
         removed = repair.apply(library_path, the_plan)
-        logger.info("Removed {0} emptied folder{1}".format(removed, "" if removed == 1 else "s"))
+        logger.info("Removed {0}".format(plural(removed, "emptied folder")))
     return 0
 
 

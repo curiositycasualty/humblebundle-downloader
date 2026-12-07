@@ -32,6 +32,7 @@ import datetime
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from .formatting import plural
 from .logs import to_log_file
 
 logger = logging.getLogger(__name__)
@@ -556,7 +557,7 @@ class HumbleSite:
                 )
                 items.append((machine, title, machine, files))
 
-        logger.info("The vault has {count} item(s)".format(count=len(items)))
+        logger.info("The vault has {0}".format(plural(len(items), "item")))
         order = legacy_order(VAULT_ORDER, VAULT_TITLE, items)
         for sub in order["subproducts"]:
             for download in sub["downloads"]:
@@ -660,8 +661,11 @@ class HumbleSite:
             # Each is its own request, about a second apiece. Worth
             # saying, or a large bundle looks like a stalled run
             logger.info(
-                "{count} item(s) of this bundle are not on its page, reading "
-                "each from its own".format(count=len(missing))
+                "{items} of this bundle {are} not on its page, reading "
+                "{each} from its own".format(
+                    items=plural(len(missing), "item"),
+                    are="is" if len(missing) == 1 else "are",
+                    each="it" if len(missing) == 1 else "each")
             )
 
         def own_page(entry):
@@ -814,8 +818,8 @@ class UrlSigner:
                 url = matches[0]
         if url is None:
             raise SiteError(
-                "Humble signed {count} url(s) for this item, but none for "
-                "{filename}".format(count=len(urls), filename=filename)
+                "Humble signed {urls} for this item, but none for "
+                "{filename}".format(urls=plural(len(urls), "url"), filename=filename)
             )
         return url
 

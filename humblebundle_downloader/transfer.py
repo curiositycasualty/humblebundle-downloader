@@ -20,7 +20,7 @@ from .files import (
     _resume_point,
     _write_resume_note,
 )
-from .formatting import _human_size
+from .formatting import plural, were, _human_size
 from .humble_site import NotSignedIn, SignedUrl
 from .web import (
     CHUNK_SIZE,
@@ -768,19 +768,19 @@ class TransferMixin:
         kept = [f for f in self.smaller_files if f[3] == "kept"]
         if downloaded:
             logger.warning(
-                "{count} file(s) arrived much smaller than Humble lists "
+                "{files} arrived much smaller than Humble lists "
                 "({before} listed, {after} received), likely more heavily "
                 "compressed than the originals".format(
-                    count=len(downloaded),
+                    files=plural(len(downloaded), "file"),
                     before=_human_size(sum(f[1] for f in downloaded)),
                     after=_human_size(sum(f[2] for f in downloaded)),
                 )
             )
         if kept:
             logger.info(
-                "{count} file(s) of yours were kept rather than replaced by "
+                "{files} of yours {were} kept rather than replaced by "
                 "much smaller versions ({mine} kept, {theirs} on offer)".format(
-                    count=len(kept),
+                    files=plural(len(kept), "file"), were=were(len(kept)),
                     mine=_human_size(sum(f[1] for f in kept)),
                     theirs=_human_size(sum(f[2] for f in kept)),
                 )
