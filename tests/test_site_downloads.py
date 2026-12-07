@@ -119,7 +119,8 @@ class FakeHumble(FakeSite):
         body = self.bodies[name]
         start = 0
         changed = getattr(self, "last_modified", LAST_MODIFIED)
-        if headers and headers.get("If-Range") and headers["If-Range"] != changed:
+        if (headers and headers.get("If-Range") and headers["If-Range"] != changed
+                and not getattr(self, "ignores_if_range", False)):
             # Not the file the caller started on: all of the new one
             return CdnResponse(body, 200, url, {"Last-Modified": changed},
                                streamed=self.streamed)
@@ -721,7 +722,7 @@ def test_a_stopped_transfer_keeps_its_part_file_and_note(tmp_path, monkeypatch, 
     folder = tmp_path / "lib" / "Big Bundle" / "Big Game"
     part = folder / "big.zip.part"
     assert part.exists() and 0 < part.stat().st_size < len(BIG)
-    assert json.loads((folder / "big.zip.part.json").read_text()) == {"validator": LAST_MODIFIED}
+    assert json.loads((folder / "big.zip.part.json").read_text()) == {"validator": LAST_MODIFIED, "total": len(BIG)}
     assert not (folder / "big.zip").exists()
 
 
@@ -754,6 +755,36 @@ def test_a_file_changed_since_starts_again_from_the_top(tmp_path, monkeypatch):
     fake.last_modified = "Fri, 20 Nov 2026 09:00:00 GMT"
     library(tmp_path, fake, jobs=1).start()
     assert (folder / "big.zip").read_bytes() == newer
+
+
+def test_a_server_that_ignores_if_range_cannot_corrupt_a_resumed_file(tmp_path, monkeypatch, caplog):
+    # It answers with the rest of a newer file, as if it were the rest
+    # of the one the part file came from
+    import logging
+
+    caplog.set_level(logging.INFO)
+    stopped_part_way(tmp_path, monkeypatch)
+    folder = tmp_path / "lib" / "Big Bundle" / "Big Game"
+    newer = bytes(reversed(range(256))) * 200
+    fake = FakeHumble(*one_big_file(newer), bodies={"big.zip": newer})
+    fake.last_modified = "Fri, 20 Nov 2026 09:00:00 GMT"
+    fake.ignores_if_range = True
+    library(tmp_path, fake, jobs=1).start()
+    assert (folder / "big.zip").read_bytes() == newer
+    assert "a different version of the file" in caplog.text
+    assert "taking it from the top" in caplog.text
+
+
+def test_a_resumed_file_says_what_came_from_an_earlier_run(tmp_path, monkeypatch, caplog):
+    import logging
+
+    stopped_part_way(tmp_path, monkeypatch)
+    caplog.clear()
+    caplog.set_level(logging.INFO)
+    fake = FakeHumble(*one_big_file(), bodies={"big.zip": BIG})
+    library(tmp_path, fake, jobs=1).start()
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("Downloaded big.zip"))
+    assert "of it from an earlier run" in line
 
 
 def test_a_failed_transfer_throws_its_part_away(tmp_path):

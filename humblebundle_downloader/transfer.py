@@ -13,7 +13,6 @@ from .files import (
     _path_conflict,
     _coerce_size,
     _digest_of,
-    _feed_hash_from_file,
     _file_size,
     _much_smaller,
     _remove_quietly,
@@ -27,14 +26,31 @@ from .web import (
     CHUNK_SIZE,
     DOWNLOAD_TIMEOUT,
     THROTTLE_STATUSES,
+    _content_range_start,
     _content_range_total,
     _retry_after_seconds,
+    _same_validator,
     _validator_for,
 )
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
+
+
+def _close_quietly(response):
+    try:
+        response.close()
+    except Exception:
+        pass
+
+# Detail for the run log file only (see watch.py)
+timing = logging.getLogger("humblebundle_downloader.timing")
+
+# Re-reading at least this much of a part file is said out loud: on a
+# slow drive it can take minutes, and nothing else moves meanwhile
+REREAD_NOTE = 64 * 1024 * 1024
+REREAD_BLOCK = 1024 * 1024
 
 
 # In the library, the running list of such files
@@ -262,9 +278,9 @@ class TransferMixin:
         picked = time.monotonic()
         held = _resume_point(part_file)
         if held is not None:
-            already, validator = held
+            already, validator, known_total = held
             opened = self._reopen_for_resume(
-                remote_file, part_file, already, validator
+                remote_file, part_file, already, validator, known_total
             )
             if opened is not None:
                 remote_file_r, append, total = opened
@@ -416,6 +432,10 @@ class TransferMixin:
         part_file = local_filename + ".part"
         label = os.path.basename(local_filename)
         written = 0
+        # What this run fetched for the file, and what of it came from
+        # an earlier run's part file, for an honest average speed
+        self._thread_local.fetched = 0
+        self._thread_local.carried = 0
         try:
             if rename_str:
                 self._rename_old_file(local_filename, rename_str)
@@ -453,6 +473,8 @@ class TransferMixin:
                     stopped=True,
                     resumable=os.path.exists(_resume_note(part_file)),
                     verb="Skipped" if skipped else "Stopped",
+                    fetched=self._thread_local.fetched,
+                    carried=self._thread_local.carried,
                 )
             else:
                 logger.error(
@@ -492,7 +514,11 @@ class TransferMixin:
 
             file_info["path"] = self._library_relpath(local_filename)
             cache_wait = self._update_cache_data(cache_file_key, file_info)
-            self._log_finished(local_filename, written, time.time() - started)
+            self._log_finished(
+                local_filename, written, time.time() - started,
+                fetched=self._thread_local.fetched,
+                carried=self._thread_local.carried,
+            )
             flow = self.watch.end(label)
             if flow is not None:
                 self.watch.finished(
@@ -509,28 +535,41 @@ class TransferMixin:
         return result
 
     def _log_finished(self, local_filename, done, elapsed, total=None,
-                      stopped=False, resumable=False, verb="Stopped"):
+                      stopped=False, resumable=False, verb="Stopped",
+                      fetched=None, carried=0):
         """One line per file once it is over: how much, how long, and how
         fast on average, whether it finished or was stopped part way.
-        The progress block, when there is one, keeps it above itself
+        The progress block, when there is one, keeps it above itself.
+
+        fetched is what this run downloaded for it, and carried what an
+        earlier run had: the average is over what this run fetched, or a
+        file picked up at 93% would look many times faster than it went
         """
         name = os.path.basename(local_filename)
         done = done or 0
-        rate = done / elapsed if elapsed > 0 else None
+        moved = done if fetched is None else fetched
+        rate = moved / elapsed if elapsed > 0 else None
         speed = ", avg {0}/s".format(_human_size(rate)) if rate else ""
+        earlier = ""
+        if carried and carried >= done:
+            earlier = ", all from an earlier run"
+        elif carried:
+            earlier = ", {0} of it from an earlier run".format(_human_size(carried))
         if not stopped:
-            line = "Downloaded {name}: {size} in {elapsed:.1f}s{speed}".format(
-                name=name, size=_human_size(done), elapsed=elapsed, speed=speed
+            line = "Downloaded {name}: {size}{earlier} in {elapsed:.1f}s{speed}".format(
+                name=name, size=_human_size(done), earlier=earlier,
+                elapsed=elapsed, speed=speed
             )
         elif total:
             line = (
-                "{verb} {name} at {pct}% ({done} of {total}) after "
+                "{verb} {name} at {pct}% ({done} of {total}{earlier}) after "
                 "{elapsed:.1f}s{speed}".format(
                     verb=verb,
                     name=name,
                     pct=int(100 * min(1.0, done / total)),
                     done=_human_size(done),
                     total=_human_size(total),
+                    earlier=earlier,
                     elapsed=elapsed,
                     speed=speed,
                 )
@@ -590,14 +629,15 @@ class TransferMixin:
         validator = _validator_for(response)
         algorithm = self._hash_algorithm(hashes)
         hasher = hashlib.new(algorithm) if algorithm else None
+        self._thread_local.carried = already if append else 0
         if hasher is not None and append and already:
             # The hash has to cover the bytes an earlier run fetched too
-            _feed_hash_from_file(hasher, part_file)
+            self._reread(hasher, part_file, label)
 
         # Written as the transfer starts, not when it stops: a second
         # Ctrl+C ends the process on the spot, and the part file it
         # leaves is only resumable if this is already there
-        _write_resume_note(part_file, validator)
+        _write_resume_note(part_file, validator, total)
 
         self.events.file_started(label, total)
         if already:
@@ -637,6 +677,12 @@ class TransferMixin:
                 if spoiled:
                     # The bytes on disk are wrong, so there is nothing
                     # worth resuming onto
+                    self._count_discarded(_file_size(part_file) or 0)
+                    if self._thread_local.carried:
+                        timing.info(
+                            "{0} failed its checksum after being picked up from "
+                            "{1} an earlier run left".format(
+                                label, _human_size(self._thread_local.carried)))
                     _remove_quietly(part_file)
                     already = 0
                 else:
@@ -661,7 +707,7 @@ class TransferMixin:
                 )
 
                 resumed = self._reopen_for_resume(
-                    remote_file, part_file, already, validator
+                    remote_file, part_file, already, validator, total
                 )
                 if resumed is None:
                     raise
@@ -675,14 +721,16 @@ class TransferMixin:
                 ))
                 if append is False:
                     already = 0
+                    self._thread_local.carried = 0
 
                 # Whatever the server decided, the hash has to cover
                 # exactly what ends up in the file
                 if hasher is not None:
                     hasher = hashlib.new(algorithm)
                     if append and already:
-                        _feed_hash_from_file(hasher, part_file)
+                        self._reread(hasher, part_file, label)
                 validator = _validator_for(response) or validator
+                _write_resume_note(part_file, validator, total)
 
                 # A resume changes what the whole file weighs
                 self.events.file_started(label, total)
@@ -813,7 +861,7 @@ class TransferMixin:
             raise error
 
     def _reopen_for_resume(self, remote_file, part_file, already,
-                           validator=None):
+                           validator=None, known_total=None):
         """Ask for the rest of the file.
 
         The server decides whether that is possible, and we believe the
@@ -821,6 +869,12 @@ class TransferMixin:
         honoured and we append, 200 means it was ignored, or the file
         changed since If-Range was taken, and it starts again from
         nothing.
+
+        A 206 is only appended to when it is the rest of the same file:
+        starting at the byte asked for, from the same version (by its
+        validator) and of the same size as before. Otherwise the part
+        file is thrown away and the file taken from the top, since
+        appending would quietly make a corrupt file.
 
         Returns (response, append, total), or None if it cannot go on.
         """
@@ -831,28 +885,53 @@ class TransferMixin:
             return None
 
         status = getattr(response, "status_code", 200)
+        name = os.path.basename(part_file).replace(".part", "")
+        if already:
+            headers = getattr(response, "headers", None) or {}
+            timing.info(
+                "{name}: asked for the rest from {at} ({how}), got http {status}"
+                "{range}{validator}".format(
+                    name=name, at=already,
+                    how=("if its ETag still matches" if validator.startswith(('"', "W/"))
+                         else "if its Last-Modified still matches") if validator else "no validator",
+                    status=status,
+                    range=", Content-Range " + headers["Content-Range"]
+                    if headers.get("Content-Range") else ", no Content-Range",
+                    validator="" if not validator or not _validator_for(response)
+                    else ", same version" if _same_validator(_validator_for(response), validator)
+                    else ", a different version",
+                )
+            )
 
         if status == 206:
             total = _content_range_total(response)
-            if total is None:
-                length = _coerce_size(response.headers.get("Content-Length"))
-                total = None if length is None else already + length
+            start = _content_range_start(response)
+            served = _validator_for(response)
+            misfit = None
+            if start != already:
+                misfit = (
+                    "it did not say where it starts" if start is None
+                    else "it starts at byte {0:,}, not {1:,}".format(start, already)
+                )
+            elif validator and served and not _same_validator(served, validator):
+                misfit = "it is of a different version of the file"
+            elif known_total and total and total != known_total:
+                misfit = "the file is now {0}, not {1}".format(
+                    _human_size(total), _human_size(known_total))
+            if misfit is not None:
+                logger.warning(
+                    "{name}: the server's answer to carrying on from {at} does "
+                    "not fit what is on disk ({why}), so taking it from the "
+                    "top".format(name=name, at=_human_size(already), why=misfit)
+                )
+                _close_quietly(response)
+                return self._from_the_top(remote_file, part_file)
             return response, True, total
 
         if status == 416:
             # We hold at least as much as is on offer, so the part file
             # is stale. Throw it away and take the file from the top
-            _remove_quietly(part_file)
-            response = self._get_with_backoff(remote_file)
-            if response is None:
-                return None
-            if getattr(response, "status_code", 200) != 200:
-                return None
-            return (
-                response,
-                False,
-                _coerce_size(response.headers.get("Content-Length")),
-            )
+            return self._from_the_top(remote_file, part_file)
 
         if status == 200:
             if not already:
@@ -877,6 +956,53 @@ class TransferMixin:
             )
 
         return None
+
+    def _from_the_top(self, remote_file, part_file):
+        """Throw the part file away and ask for the whole file"""
+        _remove_quietly(part_file)
+        response = self._get_with_backoff(remote_file)
+        if response is None:
+            return None
+        if getattr(response, "status_code", 200) != 200:
+            return None
+        return (
+            response,
+            False,
+            _coerce_size(response.headers.get("Content-Length")),
+        )
+
+    def _reread(self, hasher, part_file, label):
+        """Feed what a part file already holds to the hash, so the
+        checksum covers the whole file. Said out loud when there is much
+        of it, since nothing else moves meanwhile, and stopped by a stop
+        """
+        size = _file_size(part_file) or 0
+        loud = size >= REREAD_NOTE
+        if loud:
+            logger.info(
+                "Re-reading the {size} of {name} already on disk, so the "
+                "finished file can be checked".format(
+                    size=_human_size(size), name=label)
+            )
+        began = time.monotonic()
+        done = 0
+        with self._notice_lock:
+            self._rereading[label] = (0, size)
+        try:
+            with open(part_file, "rb") as handle:
+                for block in iter(lambda: handle.read(REREAD_BLOCK), b""):
+                    if self._stop.is_set():
+                        raise Interrupted()
+                    hasher.update(block)
+                    done += len(block)
+                    with self._notice_lock:
+                        self._rereading[label] = (done, size)
+        finally:
+            with self._notice_lock:
+                self._rereading.pop(label, None)
+        if loud:
+            timing.info("{name}: re-read {size} in {took:.1f}s".format(
+                name=label, size=_human_size(size), took=time.monotonic() - began))
 
     def _note_range_unsupported(self):
         with self._notice_lock:
@@ -921,6 +1047,7 @@ class TransferMixin:
                 outfile.write(data)
                 wrote = clock()
                 self._count_bytes(len(data))
+                self._thread_local.fetched = getattr(self._thread_local, "fetched", 0) + len(data)
                 if hasher is not None:
                     hasher.update(data)
                 if label is not None:

@@ -475,7 +475,7 @@ class WalkMixin:
             # not past a stop
             while True:
                 try:
-                    self._queue.put(job, timeout=0.5)
+                    self._queue.put(self._queue_item(job), timeout=0.5)
                     return False
                 except queue.Full:
                     if self._stop.is_set():

@@ -54,35 +54,41 @@ def _resume_note(part_file):
     return part_file + ".json"
 
 
-def _write_resume_note(part_file, validator):
-    """Record the validator a later run needs to carry on safely. With
-    no validator there is no safe way to, so there is no note, and the
-    part file is not kept"""
+def _write_resume_note(part_file, validator, total=None):
+    """Record the validator a later run needs to carry on safely, and
+    how big the whole file was, so a later run can tell when it is being
+    offered the rest of a different one. With no validator there is no
+    safe way to, so there is no note, and the part file is not kept"""
     note = _resume_note(part_file)
     if not validator:
         _remove_quietly(note)
         return
     try:
         with open(note, "w") as handle:
-            json.dump({"validator": validator}, handle)
+            json.dump({"validator": validator, "total": total}, handle)
     except OSError:
         pass
 
 
 def _resume_point(part_file):
-    """(bytes held, validator) for a part file an earlier run left, or
-    None when there is nothing safe to carry on from"""
+    """(bytes held, validator, whole file's size or None) for a part
+    file an earlier run left, or None when there is nothing safe to
+    carry on from"""
     size = _file_size(part_file)
     if not size:
         return None
     try:
         with open(_resume_note(part_file)) as handle:
-            validator = json.load(handle).get("validator")
+            note = json.load(handle)
+        validator = note.get("validator")
+        total = note.get("total")
     except (OSError, ValueError, AttributeError):
         return None
     if not isinstance(validator, str) or not validator:
         return None
-    return size, validator
+    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+        total = None
+    return size, validator, total
 
 
 def _feed_hash_from_file(hasher, path):

@@ -82,6 +82,17 @@ The interface is new, and the engine underneath no longer draws anything itself.
 - `--fix-garbled-names` merges the folders the decoding bug gave garbled names into the right ones
   beside them: moving what is missing, removing copies, leaving files that differ, and pointing
   the cache at the right paths. `--dry-run` shows what it would do
+- Resuming checks that the server's answer really is the rest of the same file: that it starts
+  at the byte asked for, is the same version, and is the same size as before (now kept beside
+  the part file). Anything else means starting the file again, rather than appending something
+  that only fails its checksum once it is all downloaded. Each resume's request and answer go
+  to the run log
+- Re-reading a resumed file's earlier bytes, to check the finished file, is said in the log
+  when there is much of it, shows in what an idle run is waiting on, and stops when asked
+- Averages for resumed files count only what that run downloaded, and say how much came from
+  an earlier run. The run total says how much failed a checksum and was downloaded again
+- Smallest files start first, among those waiting, so a few large ones no longer hold every
+  slot while small ones wait
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

@@ -571,12 +571,45 @@ def test_resume_appends_when_server_answers_206():
     assert dl._handed == [500]
 
 
-def test_resume_derives_total_without_content_range():
-    response = _range_response(None, 206, length=400)
-    dl = _library_with_response(response)
-    _, append, total = dl._reopen_for_resume("https://x/y.bin", "y.part", 600)
-    assert append is True
-    assert total == 1000
+def test_a_206_that_does_not_say_where_it_starts_is_not_appended(tmp_path):
+    # Appending it anyway would be a guess at where it belongs
+    part = tmp_path / "y.part"
+    part.write_bytes(b"x" * 600)
+    fresh = _range_response(None, 200, length=1000)
+    dl = _library_with_response(_range_response(None, 206, length=400), second=fresh)
+    got, append, total = dl._reopen_for_resume("https://x/y.bin", str(part), 600)
+    assert got is fresh and append is False and total == 1000
+    assert not part.exists()
+    assert dl._handed == [600, None]
+
+
+@pytest.mark.parametrize("content_range, served, known, why", [
+    ("bytes 0-999/1000", None, None, "starts at byte 0, not 500"),
+    ("bytes 400-999/1000", None, None, "starts at byte 400, not 500"),
+    ("bytes 500-999/1000", '"v2"', None, "different version"),
+    ("bytes 500-1199/1200", None, 1000, "now 1.17 KiB, not 1000 B"),
+])
+def test_a_206_that_is_not_the_rest_of_this_file_starts_over(
+        tmp_path, caplog, content_range, served, known, why):
+    part = tmp_path / "y.part"
+    part.write_bytes(b"x" * 500)
+    misfit = _range_response(content_range, 206, length=500)
+    if served:
+        misfit.headers["ETag"] = served
+    fresh = _range_response(None, 200, length=1000)
+    dl = _library_with_response(misfit, second=fresh)
+    got, append, total = dl._reopen_for_resume("https://x/y.bin", str(part), 500, '"v1"', known)
+    assert got is fresh and append is False
+    assert not part.exists()
+    assert why in caplog.text
+
+
+def test_a_206_from_the_same_version_is_appended_whatever_its_etag_strength():
+    fits = _range_response("bytes 500-999/1000", 206, length=500)
+    fits.headers["ETag"] = 'W/"v1"'
+    dl = _library_with_response(fits)
+    got, append, total = dl._reopen_for_resume("https://x/y.bin", "y.part", 500, '"v1"', 1000)
+    assert got is fits and append is True and total == 1000
 
 
 def test_resume_restarts_when_server_ignores_range():
@@ -1816,3 +1849,88 @@ def test_the_worm_eats_the_apple():
     style = PROGRESS_STYLES["worm"]
     assert _muncher_bar(0.5, 20, style, 0).endswith("Q]")
     assert _muncher_bar(1.0, 20, style, 0).endswith(style["muncher"][0] + " ]")
+
+
+###
+# Resumes: honest averages, visible re-reads, smallest first
+
+
+def test_an_average_counts_only_what_this_run_fetched(caplog):
+    caplog.set_level(logging.INFO)
+    dl = DownloadLibrary("fake_library_path")
+    gib = 1024 ** 3
+    dl._log_finished("x/v3.pdf", int(1.33 * gib), 37.3, total=int(1.42 * gib), stopped=True,
+                     resumable=True, fetched=30 * 1024 ** 2, carried=int(1.30 * gib))
+    line = caplog.records[-1].getMessage()
+    assert "avg 823" in line and "KiB/s" in line, line
+    assert "1.30 GiB of it from an earlier run" in line
+
+
+def test_nothing_fetched_gives_no_average(caplog):
+    caplog.set_level(logging.INFO)
+    dl = DownloadLibrary("fake_library_path")
+    dl._log_finished("x/v3.pdf", 500, 12.0, total=1000, stopped=True, fetched=0, carried=500)
+    line = caplog.records[-1].getMessage()
+    assert "avg" not in line and "all from an earlier run" in line
+
+
+def test_rereading_a_part_file_is_said_and_can_be_stopped(tmp_path, monkeypatch, caplog):
+    from humblebundle_downloader import transfer
+    from humblebundle_downloader.errors import Interrupted
+
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(transfer, "REREAD_NOTE", 10)
+    monkeypatch.setattr(transfer, "REREAD_BLOCK", 4)
+    part = tmp_path / "f.part"
+    part.write_bytes(b"0123456789abcdef")
+    dl = DownloadLibrary("fake_library_path")
+    seen = []
+    real = hashlib.sha1
+
+    class Hasher:
+        def __init__(self):
+            self.inner = real()
+
+        def update(self, block):
+            seen.append(dl._describe_idle())
+            if len(seen) == 2:
+                dl._stop.set()
+            self.inner.update(block)
+
+    with pytest.raises(Interrupted):
+        dl._reread(Hasher(), str(part), "f")
+    assert "Re-reading the 16 B of f already on disk" in caplog.text
+    assert "re-reading 1 partly downloaded file to check it (4 B of 16 B)" in seen[1]
+    assert dl._rereading == {}
+
+
+def test_a_whole_reread_matches_the_file(tmp_path):
+    part = tmp_path / "f.part"
+    part.write_bytes(b"first half ")
+    hasher = hashlib.sha1()
+    DownloadLibrary("fake_library_path")._reread(hasher, str(part), "f")
+    hasher.update(b"second half")
+    assert hasher.hexdigest() == hashlib.sha1(b"first half second half").hexdigest()
+
+
+def test_the_run_total_says_what_was_thrown_away(caplog):
+    caplog.set_level(logging.INFO)
+    dl = DownloadLibrary("fake_library_path")
+    dl._bytes_moved = 10 * 1024 ** 3
+    dl._bytes_discarded = int(2.4 * 1024 ** 3)
+    dl._log_runtime(1000)
+    assert "2.40 GiB that failed a checksum was thrown away and downloaded again" in caplog.text
+
+
+def test_waiting_files_start_smallest_first():
+    import queue as queue_module
+
+    dl = DownloadLibrary("fake_library_path")
+    waiting = queue_module.PriorityQueue()
+    for name, size in [("big", 2 * 1024 ** 3), ("unknown", None), ("small", 4096),
+                       ("mid", 50 * 1024 ** 2), ("small2", 4096)]:
+        waiting.put(dl._queue_item({"local_filename": name, "listed_size": size}))
+    waiting.put(dl._queue_item(None))
+    order = [waiting.get()[-1] for _ in range(6)]
+    assert [job and job["local_filename"] for job in order] == [
+        "small", "small2", "mid", "big", "unknown", None]

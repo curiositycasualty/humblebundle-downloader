@@ -101,6 +101,29 @@ def _content_range_total(response):
     return _coerce_size(raw.rsplit("/", 1)[-1].strip())
 
 
+def _content_range_start(response):
+    """First byte out of a `Content-Range: bytes 100-999/1000` header"""
+    try:
+        raw = response.headers.get("Content-Range")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        return int(raw.strip().split()[-1].split("-", 1)[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def _same_validator(one, other):
+    """Whether two ETag or Last-Modified values name the same file. A
+    weak ETag's W/ marker says how it was compared, not what it names"""
+    def bare(value):
+        value = (value or "").strip()
+        return value[2:] if value.startswith("W/") else value
+    return bare(one) == bare(other)
+
+
 def _retry_after_seconds(response, default=DEFAULT_COOLDOWN):
     """Retry-After is either a number of seconds or an http date"""
     raw = None

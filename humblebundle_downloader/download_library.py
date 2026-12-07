@@ -11,6 +11,7 @@ in mixins, one per concern:
 
 and the helpers they share are in errors.py, files.py and web.py.
 """
+import itertools
 import logging
 import os
 import platform
@@ -113,7 +114,13 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         self._walk_done = False
         # Every byte any worker writes, for the tuner to measure with
         self._bytes_moved = 0
+        # Downloaded, failed its checksum and fetched again
+        self._bytes_discarded = 0
         self._bytes_lock = threading.Lock()
+        # Part files being re-read before carrying on: name -> (read, size)
+        self._rereading = {}
+        # Ties between files of one size go to the first queued
+        self._job_seq = itertools.count()
         self.retries = max(0, int(retries))
         # Checked against what the api says, when it says anything
         self.verify = verify
@@ -332,6 +339,9 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             line += ", downloading {0}".format(_human_size(moved))
             if seconds >= 1:
                 line += " at {0}/s on average".format(_human_size(moved / seconds))
+        if self._bytes_discarded:
+            line += "; {0} that failed a checksum was thrown away and downloaded again".format(
+                _human_size(self._bytes_discarded))
         logger.info(line)
 
     def _run(self):
@@ -681,8 +691,10 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             )
 
         self._no_more_jobs.clear()
-        # Bounded, so traversal cannot run far ahead of the downloads
-        self._queue = queue.Queue(maxsize=self.jobs * 4)
+        # Bounded, so traversal cannot run far ahead of the downloads.
+        # Smallest first, among what is waiting: a few big files would
+        # otherwise hold every slot while hundreds of small ones wait
+        self._queue = queue.PriorityQueue(maxsize=self.jobs * 4)
         for _ in range(self.jobs):
             worker = threading.Thread(target=self._worker, daemon=True)
             worker.start()
@@ -696,6 +708,10 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
     def _count_bytes(self, count):
         with self._bytes_lock:
             self._bytes_moved += count
+
+    def _count_discarded(self, count):
+        with self._bytes_lock:
+            self._bytes_discarded += count
 
     def _tune(self, interval=None, tick=1.0):
         """Measure total speed every so often and let the tuner move the
@@ -759,7 +775,7 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         self._no_more_jobs.set()
         for _ in self._workers:
             try:
-                self._queue.put_nowait(None)
+                self._queue.put_nowait(self._queue_item(None))
             except queue.Full:
                 pass
 
@@ -788,6 +804,13 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             )
             self._hard_exit()
 
+    def _queue_item(self, job):
+        """What goes on the queue for a job: smallest first, files of
+        unknown size and the end-of-work marker last, ties in order"""
+        size = None if job is None else job.get("listed_size")
+        key = size if isinstance(size, int) and size >= 0 else float("inf")
+        return (key, next(self._job_seq), job)
+
     def _describe_idle(self):
         """What the run is waiting on, when nothing is downloading"""
         waiting = self._queue.qsize() if self._queue is not None else 0
@@ -802,6 +825,14 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         else:
             parts.append("the library walk is checking {0}".format(
                 getattr(self, "_current_bundle", None) or "the library"))
+        with self._notice_lock:
+            rereading = list(self._rereading.values())
+        if rereading:
+            parts.append("re-reading {n} partly downloaded file{s} to check {them} ({done} of {size})".format(
+                n=len(rereading), s="" if len(rereading) == 1 else "s",
+                them="it" if len(rereading) == 1 else "them",
+                done=_human_size(sum(r[0] for r in rereading)),
+                size=_human_size(sum(r[1] for r in rereading))))
         if self._paused.is_set():
             parts.append("paused (press p to carry on)")
         if self._cooldown_until_text():
@@ -849,7 +880,7 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             try:
                 # Time limited so a shutdown is noticed even when the
                 # sentinel cannot be delivered past a full queue
-                job = self._queue.get(timeout=0.25)
+                job = self._queue.get(timeout=0.25)[-1]
             except queue.Empty:
                 if self._stop.is_set() or self._no_more_jobs.is_set():
                     return
