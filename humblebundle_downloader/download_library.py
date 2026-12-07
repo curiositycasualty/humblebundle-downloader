@@ -442,7 +442,8 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             self._restore_interrupt_handler(previous_handler)
 
         self.events.run_ending()
-        if self.dry_run is True and not self.reorganize:
+        if self.dry_run and not self.reorganize:
+            # What a real run would have downloaded
             self._log_dry_run_summary()
 
         if self._tuner is not None and self._tuner.best:
@@ -884,6 +885,14 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 them="it" if total == 1 else "them"))
         for root, count in counts:
             timing.info("Left behind: {0} in {1}".format(plural(count, "file"), root))
+
+    @property
+    def downloads(self):
+        """Whether this run downloads, and so makes folders for what it
+        will download: not with --dry-run, nor with --reorganize, which
+        only moves what is there. Whether it changes anything on disk at
+        all is just `not self.dry_run`"""
+        return not self.dry_run and not self.reorganize
 
     def _describe_idle(self):
         """What the run is waiting on, when nothing is downloading"""

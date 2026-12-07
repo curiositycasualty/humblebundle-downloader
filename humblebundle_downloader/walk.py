@@ -140,7 +140,7 @@ class WalkMixin:
         product_folder = _on_disk(self.library_path, os.path.join(
             root, bundle_title, product_title
         ))
-        if self.dry_run is False and not self.reorganize:
+        if self.downloads:
             try:
                 os.makedirs(product_folder)
             except OSError:
@@ -214,7 +214,7 @@ class WalkMixin:
         file_type = entry.struct
         game_name = file_type["asm_config"]["display_item"]
         local_folder = os.path.join(product_folder, game_name)
-        if self.dry_run is False and not self.reorganize:
+        if self.downloads:
             try:
                 os.makedirs(local_folder, exist_ok=True)
             except OSError:
@@ -234,7 +234,7 @@ class WalkMixin:
         if self._should_download_file_by_ext_and_log(asmjs_html_filename) is False:
             return
 
-        if self.dry_run is True or self.reorganize:
+        if not self.downloads:
             # The data files this game needs are listed inside the html
             # page, which a dry run does not fetch, so only the page
             # itself is sized (or, reorganizing, moved)
