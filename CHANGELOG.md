@@ -99,6 +99,8 @@ The interface is new, and the engine underneath no longer draws anything itself.
 - `--reorganize` moves the whole library into the chosen layout and downloads nothing, taking each
   item's whole folder along (older versions, formats not chosen), and says what it left behind
 - `--fix-garbled-names` also renames a garbled folder that has no rightly named one beside it
+- Every file moved (by `--reorganize`, a run with `--by-platform`, or `--fix-garbled-names`) is
+  listed in the run log with its full old and new paths; a dry run shows them on screen instead
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

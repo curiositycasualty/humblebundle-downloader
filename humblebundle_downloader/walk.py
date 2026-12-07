@@ -17,6 +17,8 @@ from .models import ASMJS, EXTERNAL, FILE, Order
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
+# Every file moved, in full: for the run log file, not the screen
+moves = logging.getLogger("humblebundle_downloader.timing.moves")
 
 
 def _unique_keys(keys):
@@ -530,23 +532,25 @@ class WalkMixin:
             if same_path(candidate, rel):
                 continue
             old = _on_disk(self.library_path, os.path.join(self.library_path, *candidate.split("/")))
-            moves = [(old, local_file)] if os.path.isfile(old) else []
-            if not moves and os.path.isfile(old + ".part"):
-                moves = [(old + ".part", local_file + ".part")]
+            pending = [(old, local_file)] if os.path.isfile(old) else []
+            if not pending and os.path.isfile(old + ".part"):
+                pending = [(old + ".part", local_file + ".part")]
                 if os.path.isfile(old + ".part.json"):
-                    moves.append((old + ".part.json", local_file + ".part.json"))
-            if not moves:
+                    pending.append((old + ".part.json", local_file + ".part.json"))
+            if not pending:
                 continue
             if self.dry_run:
-                logger.debug("Would move {0} to {1}".format(old, local_file))
+                logger.info("Would move {0} to {1}".format(os.path.abspath(old), os.path.abspath(local_file)))
                 # So the sweep of its product does not count it again
                 with self._claim_lock:
-                    self._would_move.update(source for source, _ in moves)
+                    self._would_move.update(source for source, _ in pending)
             else:
                 os.makedirs(os.path.dirname(local_file), exist_ok=True)
-                for source, target in moves:
+                moves_made = pending
+                for source, target in moves_made:
                     os.replace(source, target)
-                logger.debug("Moved {0} to {1}".format(old, local_file))
+                for source, target in moves_made:
+                    moves.info("Moved {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
                 if cache_file_info:
                     cache_file_info["path"] = rel
                     self._update_cache_data(cache_file_key, cache_file_info)
@@ -603,11 +607,11 @@ class WalkMixin:
                         continue
                     moved += 1
                     if self.dry_run:
-                        logger.debug("Would move {0} to {1}".format(source, target))
+                        logger.info("Would move {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
                         continue
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     os.replace(source, target)
-                    logger.debug("Moved {0} to {1}".format(source, target))
+                    moves.info("Moved {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
             if moved:
                 with self._claim_lock:
                     self.relocated_count += moved

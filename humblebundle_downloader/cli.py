@@ -590,7 +590,12 @@ def cli():
     if cli_args.diagnose:
         sys.exit(run_diagnose(cli_args))
     if cli_args.fix_garbled_names:
-        sys.exit(run_fix_names(cli_args))
+        run_log = start_run_log(cli_args)
+        try:
+            status = run_fix_names(cli_args)
+        finally:
+            finish_run_log(run_log)
+        sys.exit(status)
 
     jobs = resolve_jobs(cli_args)
 

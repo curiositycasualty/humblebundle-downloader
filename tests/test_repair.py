@@ -113,6 +113,9 @@ def test_the_command_reads_titles_from_humble_and_fixes(lib, monkeypatch, caplog
         cli_module.cli()
     assert (lib / TURKIYE / "Book C" / "c.pdf").exists()
     assert "Merged " + GARBLED_TURKIYE in caplog.text
+    logs = list((lib / ".hbd-logs").glob("hbd-*.log"))
+    assert len(logs) == 1, "a dry run keeps no log, the real one does"
+    assert "Moved " + str(lib / GARBLED_TURKIYE / "Book C" / "c.pdf") in logs[0].read_text()
 
 
 def test_it_goes_on_its_own(capsys):
@@ -131,3 +134,16 @@ def test_a_garbled_folder_with_no_right_one_is_renamed(tmp_path):
     repair.apply(str(tmp_path), repair.plan(pairs))
     assert (bundle / "Quarrys War" / "quarryswar.pdf").exists()
     assert not (bundle / "Quarryâs War").exists()
+
+
+def test_each_file_moved_or_removed_is_logged(lib, caplog):
+    caplog.set_level(logging.INFO)
+    repair.report(repair.plan(repair.find(str(lib), TITLES)), str(lib), True)
+    assert "Would move {0} to {1}".format(
+        lib / GARBLED_TURKIYE / "Book C" / "c.pdf", lib / TURKIYE / "Book C" / "c.pdf") in caplog.text
+    assert "Would remove {0}".format(lib / GARBLED_TURKIYE / "Book A" / "a.pdf") in caplog.text
+    caplog.clear()
+    repair.apply(str(lib), repair.plan(repair.find(str(lib), TITLES)))
+    assert "Moved {0} to {1}".format(
+        lib / GARBLED_TURKIYE / "Book C" / "c.pdf", lib / TURKIYE / "Book C" / "c.pdf") in caplog.text
+    assert "Removed {0}, a copy".format(lib / GARBLED_TURKIYE / "Book A" / "a.pdf") in caplog.text

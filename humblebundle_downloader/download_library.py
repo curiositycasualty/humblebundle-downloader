@@ -496,7 +496,8 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         if self.relocated_count:
             logger.info(
                 "{count} file(s) {verb} {how} the {folders} folders, as "
-                "--by-platform is {state}".format(
+                "--by-platform is {state}{listed}".format(
+                    listed="" if self.dry_run else ". Each is listed in this run's log",
                     count=self.relocated_count,
                     verb="would be moved" if self.dry_run else "were moved",
                     how="into" if self.by_platform else "out of",

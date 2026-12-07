@@ -1711,3 +1711,30 @@ def test_reorganize_says_what_it_left_and_not_that_nothing_downloaded(tmp_path, 
     dl.start()
     assert "1 file(s) in 1 folder(s) were left where they are" in caplog.text
     assert "Left behind: 1 file(s) in " + str(renamed.parent) in caplog.text
+
+
+def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, caplog):
+    import logging
+
+    from humblebundle_downloader.watch import FileOnly
+
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
+    lib = (tmp_path / "lib").resolve()
+    caplog.set_level(logging.INFO)
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, dry_run=True,
+            reorganize=True).start()
+    shown = [r for r in caplog.records if r.getMessage().startswith("Would move")]
+    assert len(shown) == 3 and all(FileOnly().filter(r) for r in shown), "a dry run shows them"
+    assert "Would move {0} to {1}".format(
+        lib / "Mixed Bundle" / "Comic" / "one.pdf",
+        lib / "Books" / "Mixed Bundle" / "Comic" / "one.pdf") in caplog.text
+
+    caplog.clear()
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True).start()
+    moved = [r for r in caplog.records if r.getMessage().startswith("Moved ")]
+    assert len(moved) == 3
+    assert not any(FileOnly().filter(r) for r in moved), "kept off the screen"
+    assert "Moved {0} to {1}".format(
+        lib / "Mixed Bundle" / "Game" / "game.exe",
+        lib / "Software" / "Mixed Bundle" / "Game" / "game.exe") in caplog.text
+    assert "Each is listed in this run's log" in caplog.text
