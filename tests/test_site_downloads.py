@@ -1438,7 +1438,7 @@ def test_reset_cache_is_refused_with_verify_and_in_settings(tmp_path, monkeypatc
 
     with pytest.raises(SystemExit):
         parse_args(["-l", "x", "--verify", "--reset-cache"])
-    assert "--verify needs the cache" in capsys.readouterr().err
+    assert "--reset-cache cannot go with --verify" in capsys.readouterr().err
     settings = tmp_path / "config.toml"
     settings.write_text("reset-cache = true")
     monkeypatch.setenv("HBD_CONFIG", str(settings))

@@ -316,17 +316,43 @@ def parse_args(args, environ=None):
     parsed.config_has_cookie = "session_auth" in settings
     if not parsed.verify and not (parsed.cookie_file or parsed.session_auth):
         parser.error("one of the arguments -c/--cookie-file -s/--session-auth is required")
-    if parsed.fix_garbled_names and (parsed.verify or parsed.diagnose or parsed.reset_cache):
-        parser.error("--fix-garbled-names goes on its own (with --dry-run to see what it would do)")
-    if parsed.reorganize and (parsed.verify or parsed.diagnose or parsed.reset_cache
-                              or parsed.fix_garbled_names):
-        parser.error("--reorganize goes with --by-platform and --dry-run, not with "
-                     "--verify, --diagnose, --reset-cache or --fix-garbled-names")
-    if parsed.reset_cache and (parsed.verify or parsed.diagnose):
-        parser.error("--reset-cache only goes with a download run: --verify needs the cache it would set aside")
+    mode_error = _mode_conflict(parsed)
+    if mode_error:
+        parser.error(mode_error)
     if not parsed.library_path and not parsed.diagnose:
         parser.error("the following arguments are required: -l/--library-path")
     return parsed
+
+
+# Runs that do something other than download. One at a time: each is a
+# run of its own kind. --dry-run, --by-platform and the like are not
+# modes, and go with whichever mode takes them
+MODES = {
+    "verify": "--verify checks the library against the cache and changes nothing",
+    "diagnose": "--diagnose only reports on the connection to Humble",
+    "fix_garbled_names": "--fix-garbled-names goes on its own (with --dry-run to see what it would do)",
+    "reorganize": "--reorganize goes with --by-platform and --dry-run",
+}
+# Options that only make sense on a download run, and why
+DOWNLOAD_RUN_ONLY = {
+    "reset_cache": "It only goes with a download run, which rebuilds the cache it sets aside",
+}
+
+
+def _flag(name):
+    return "--" + name.replace("_", "-")
+
+
+def _mode_conflict(parsed):
+    """What is wrong with the run modes asked for together, or None"""
+    modes = [name for name in MODES if getattr(parsed, name, False)]
+    if len(modes) > 1:
+        return "{0} and {1} cannot go together. {2}".format(
+            ", ".join(_flag(m) for m in modes[:-1]), _flag(modes[-1]), MODES[modes[-1]])
+    for name, why in DOWNLOAD_RUN_ONLY.items():
+        if getattr(parsed, name, False) and modes:
+            return "{0} cannot go with {1}. {2}".format(_flag(name), _flag(modes[0]), why)
+    return None
 
 
 def _config_defaults(parser, args, environ):

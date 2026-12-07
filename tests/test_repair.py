@@ -124,7 +124,7 @@ def test_it_goes_on_its_own(capsys):
 
     with pytest.raises(SystemExit):
         parse_args(["-l", "x", "-s", "y", "--fix-garbled-names", "--reset-cache"])
-    assert "goes on its own" in capsys.readouterr().err
+    assert "--reset-cache cannot go with --fix-garbled-names" in capsys.readouterr().err
 
 
 def test_a_garbled_folder_with_no_right_one_is_renamed(tmp_path):
