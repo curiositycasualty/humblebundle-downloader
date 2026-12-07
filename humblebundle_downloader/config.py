@@ -25,7 +25,8 @@ else:  # pragma: no cover
     import tomli as tomllib
 
 # Options that choose what a run does, or which config to read
-NOT_IN_CONFIG = {"verify", "diagnose", "dry_run", "reset_cache", "config", "no_config", "help"}
+NOT_IN_CONFIG = {"verify", "diagnose", "dry_run", "reset_cache", "fix_garbled_names",
+                 "config", "no_config", "help"}
 
 
 class ConfigError(Exception):

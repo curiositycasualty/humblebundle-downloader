@@ -50,6 +50,17 @@ def parse_args(args, environ=None):
         help="Folder to download all content to",
     )
     parser.add_argument(
+        "--fix-garbled-names",
+        action="store_true",
+        help=(
+            "Download nothing: merge folders that a decoding bug before "
+            "0.6.0 gave garbled names (\"TÃrkiye\" for \"Türkiye\") into the "
+            "rightly named ones beside them, moving what is missing and "
+            "removing copies. Files that differ are left alone. Try it with "
+            "--dry-run first"
+        ),
+    )
+    parser.add_argument(
         "--diagnose",
         action="store_true",
         help=(
@@ -286,6 +297,8 @@ def parse_args(args, environ=None):
     parsed.config_has_cookie = "session_auth" in settings
     if not parsed.verify and not (parsed.cookie_file or parsed.session_auth):
         parser.error("one of the arguments -c/--cookie-file -s/--session-auth is required")
+    if parsed.fix_garbled_names and (parsed.verify or parsed.diagnose or parsed.reset_cache):
+        parser.error("--fix-garbled-names goes on its own (with --dry-run to see what it would do)")
     if parsed.reset_cache and (parsed.verify or parsed.diagnose):
         parser.error("--reset-cache only goes with a download run: --verify needs the cache it would set aside")
     if not parsed.library_path and not parsed.diagnose:
@@ -352,6 +365,44 @@ def _connection_reason(error):
         reason = reason.__cause__ or reason.__context__
     text = str(reason) or type(reason).__name__
     return text if len(text) <= 200 else text[:199] + "…"
+
+
+def run_fix_names(cli_args):
+    """hbd --fix-garbled-names. Returns the exit status"""
+    from . import repair
+    from .download_library import DownloadLibrary
+    from .humble_site import HumbleSite, SiteError
+
+    library_path = cli_args.library_path
+    if not os.path.isdir(library_path):
+        return "No library at {0}".format(library_path)
+    session = DownloadLibrary(
+        library_path,
+        cookie_path=cli_args.cookie_file,
+        cookie_auth=cli_args.session_auth,
+    ).session
+    logger.info("Reading every bundle's titles from Humble, to know the right names")
+    try:
+        titles = [
+            (order["product"]["human_name"],
+             [sub.get("human_name", "") for sub in order.get("subproducts") or []])
+            for _, order in HumbleSite(session).orders()
+            if isinstance(order, dict) and order.get("product")
+        ]
+    except SiteError as error:
+        return str(error)
+
+    dry_run = cli_args.dry_run
+    # Again until nothing is left: a garbled product folder inside a
+    # garbled bundle folder only shows once the bundle has been merged
+    for _ in range(3):
+        the_plan = repair.plan(repair.find(library_path, titles))
+        repair.report(the_plan, library_path, dry_run)
+        if dry_run or not the_plan.merges:
+            break
+        removed = repair.apply(library_path, the_plan)
+        logger.info("Removed {0} emptied folder{1}".format(removed, "" if removed == 1 else "s"))
+    return 0
 
 
 def run_diagnose(cli_args):
@@ -514,6 +565,8 @@ def cli():
         sys.exit(run_verify(cli_args.library_path))
     if cli_args.diagnose:
         sys.exit(run_diagnose(cli_args))
+    if cli_args.fix_garbled_names:
+        sys.exit(run_fix_names(cli_args))
 
     jobs = resolve_jobs(cli_args)
 

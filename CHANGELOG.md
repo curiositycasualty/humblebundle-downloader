@@ -79,6 +79,9 @@ The interface is new, and the engine underneath no longer draws anything itself.
 - A minute with nothing downloading says what the run is waiting on (files queued, slots in use,
   workers, the walk, a pause, Humble holding off), and the status line counts the files waiting
   to start and says "Finishing up" once nothing is left
+- `--fix-garbled-names` merges the folders the decoding bug gave garbled names into the right ones
+  beside them: moving what is missing, removing copies, leaving files that differ, and pointing
+  the cache at the right paths. `--dry-run` shows what it would do
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

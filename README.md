@@ -391,6 +391,17 @@ gives (asked with a `HEAD` where the listing is stale) is recorded afresh, so th
 walk through the library. With `--dry-run` it only acts as if the cache were empty and leaves the
 file alone. It cannot go in the settings file, and does not go with `--verify`.
 
+### Folders with garbled names
+
+Before 0.6.0's fix, titles with characters outside ASCII were misread, so their files went into a
+second folder with a garbled name (`TÃrkiye-Syria Earthquake Relief Bundle` beside
+`Türkiye-Syria Earthquake Relief Bundle`) and were downloaded again. `--fix-garbled-names` reads
+every title from Humble, works out the garbled folder name each would have been given, and merges
+any it finds into the right folder beside it: files the right folder lacks are moved across,
+copies (same name, same size) are removed, and files that differ are left where they are and
+listed. Emptied folders go, and the cache is pointed at the right paths. Try it with `--dry-run`
+first, which only says what it would do.
+
 ### Verifying the library
 
 `hbd --library-path "Downloaded Library" --verify` downloads nothing. It hashes every file in the
