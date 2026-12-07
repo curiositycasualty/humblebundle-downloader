@@ -46,6 +46,7 @@ from .formatting import plural, were, _human_duration, _human_size
 from .humble_site import HumbleSite, SiteError, UrlSigner
 from .selection import SelectionMixin
 from .transfer import TransferMixin
+from .layout import LayoutMixin
 from .walk import WalkMixin
 from .watch import Watch, timing
 from .web import DOWNLOAD_TIMEOUT, RETRY_STATUSES, SITE_HOST, USER_AGENT, _jar_from_header, _looks_like_cookie_header
@@ -73,7 +74,7 @@ FAILURES_LISTED = 20
 SHUTDOWN_GRACE = 300
 
 
-class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
+class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, CacheMixin):
     def __init__(
         self,
         library_path,
@@ -851,40 +852,6 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         size = None if job is None else job.get("listed_size")
         key = size if isinstance(size, int) and size >= 0 else float("inf")
         return (key, next(self._job_seq), job)
-
-    def _report_left_behind(self):
-        """After --reorganize: what is still in the other layout, which
-        is what Humble does not list under the same bundle and item names
-        any more. Counted per top folder, each listed in the run log"""
-        top = self.library_path
-        if self.by_platform:
-            roots = [os.path.join(top, name) for name in sorted(os.listdir(top))
-                     if name not in FOLDERS and not name.startswith(".")
-                     and os.path.isdir(os.path.join(top, name))]
-        else:
-            roots = []
-            for folder in FOLDERS:
-                path = os.path.join(top, folder)
-                if os.path.isdir(path):
-                    roots += [os.path.join(path, name) for name in sorted(os.listdir(path))
-                              if os.path.isdir(os.path.join(path, name))]
-        counts = []
-        for root in roots:
-            count = sum(1 for _, _, names in os.walk(root) for name in names if name != ".DS_Store")
-            if count:
-                counts.append((root, count))
-        if not counts:
-            return
-        total = sum(count for _, count in counts)
-        logger.info(
-            "{files} in {folders} {were} left where {they}: Humble no longer lists "
-            "{them} under the same bundle and item names (bundles or items renamed since, or "
-            "versions it no longer lists). The folders are listed in the run log".format(
-                files=plural(total, "file"), folders=plural(len(counts), "folder"),
-                were=were(total), they="it is" if total == 1 else "they are",
-                them="it" if total == 1 else "them"))
-        for root, count in counts:
-            timing.info("Left behind: {0} in {1}".format(plural(count, "file"), root))
 
     @property
     def downloads(self):
