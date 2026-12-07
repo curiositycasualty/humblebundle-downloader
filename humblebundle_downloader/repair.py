@@ -26,6 +26,7 @@ import shutil
 import unicodedata
 from dataclasses import dataclass, field
 
+from .platform_folders import FOLDERS
 from .files import _clean_name
 from .formatting import _human_size
 
@@ -75,6 +76,19 @@ def find(library_path, titles):
     garbled bundle folder is merged whole; within the right bundle a
     garbled product folder is merged into its right one
     """
+    pairs = []
+    # With --by-platform, bundles sit one folder further down
+    for root in [library_path] + [
+        os.path.join(library_path, folder) for folder in FOLDERS
+        if os.path.isdir(os.path.join(library_path, folder))
+    ]:
+        for pair in _find_in(root, titles):
+            if pair not in pairs:
+                pairs.append(pair)
+    return pairs
+
+
+def _find_in(library_path, titles):
     pairs = []
     top = _listing(library_path)
     for bundle, products in titles:

@@ -93,6 +93,10 @@ The interface is new, and the engine underneath no longer draws anything itself.
   an earlier run. The run total says how much failed a checksum and was downloaded again
 - Smallest files start first, among those waiting, so a few large ones no longer hold every
   slot while small ones wait
+- `--by-platform` puts files under `Books` (ebooks and comics), `Audio`, `Video` or `Software`
+  (games and the rest) by the platform Humble gives each, item by item. Files already downloaded
+  are moved into place as a run reaches them, and back out when it is turned off
+- `--reorganize` moves the whole library into the chosen layout and downloads nothing
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

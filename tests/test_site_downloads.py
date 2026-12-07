@@ -1510,3 +1510,127 @@ def test_a_run_finishes_when_the_queue_was_full_at_the_end_of_the_walk(tmp_path)
             runner.join(timeout=5)
     assert len(files_under(tmp_path / "lib")) == 20
     assert not hung, "the run hung after its last download"
+
+
+###
+# --by-platform
+###
+def mixed_bundle():
+    """One bundle with a comic, an audiobook and a game in it"""
+    entries = [
+        entry("e1", "b1", "Comic", "Mixed Bundle"),
+        entry("e2", "b1", "Audiobook", "Mixed Bundle"),
+        entry("e3", "b1", "Game", "Mixed Bundle"),
+    ]
+    pages = {"/home/library/b1": bundle_page(
+        "b1", "Mixed Bundle",
+        entitlement("e1", "Comic", download("k-one", "ebook", real_struct("one.pdf"))),
+        entitlement("e2", "Audiobook", download("k-two", "audio", real_struct("two.pdf"))),
+        entitlement("e3", "Game", download("k-game", "windows", real_struct("game.exe"))),
+    )}
+    return entries, pages
+
+
+def test_by_platform_puts_each_item_under_its_kind(tmp_path):
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True).start()
+    assert files_under(tmp_path / "lib") == [
+        "Audio/Mixed Bundle/Audiobook/two.pdf",
+        "Books/Mixed Bundle/Comic/one.pdf",
+        "Software/Mixed Bundle/Game/game.exe",
+    ]
+    assert cache_of(tmp_path)["b1:one.pdf"]["path"] == "Books/Mixed Bundle/Comic/one.pdf"
+
+
+def test_turning_it_on_moves_what_is_there_rather_than_downloading_it(tmp_path, caplog):
+    import logging
+
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
+    lib = tmp_path / "lib"
+    (lib / "Mixed Bundle" / "Comic" / ".DS_Store").write_bytes(b"finder")
+
+    caplog.set_level(logging.INFO)
+    dry = FakeHumble(*mixed_bundle())
+    library(tmp_path, dry, jobs=1, by_platform=True, dry_run=True).start()
+    assert dry.cdn_gets == []
+    assert "3 file(s) would be moved into the Books" in caplog.text
+    assert files_under(lib)[0].startswith("Mixed Bundle/")
+
+    again = FakeHumble(*mixed_bundle())
+    library(tmp_path, again, jobs=1, by_platform=True).start()
+    assert again.cdn_gets == [], "nothing should be downloaded again"
+    assert files_under(lib) == [
+        "Audio/Mixed Bundle/Audiobook/two.pdf",
+        "Books/Mixed Bundle/Comic/one.pdf",
+        "Software/Mixed Bundle/Game/game.exe",
+    ]
+    assert not (lib / "Mixed Bundle").exists(), "emptied folders are removed"
+    assert cache_of(tmp_path)["b1:game.exe"]["path"] == "Software/Mixed Bundle/Game/game.exe"
+    assert "3 file(s) were moved into the Books" in caplog.text
+
+    # And back out again when it is turned off
+    back = FakeHumble(*mixed_bundle())
+    library(tmp_path, back, jobs=1).start()
+    assert back.cdn_gets == []
+    assert files_under(lib) == [
+        "Mixed Bundle/Audiobook/two.pdf",
+        "Mixed Bundle/Comic/one.pdf",
+        "Mixed Bundle/Game/game.exe",
+    ]
+    assert not (lib / "Books").exists()
+
+
+def test_a_partial_download_moves_with_its_file(tmp_path, monkeypatch):
+    stopped_part_way(tmp_path, monkeypatch)
+    lib = tmp_path / "lib"
+    held = (lib / "Big Bundle" / "Big Game" / "big.zip.part").stat().st_size
+    fake = FakeHumble(*one_big_file(), bodies={"big.zip": BIG})
+    library(tmp_path, fake, jobs=1, by_platform=True).start()
+    assert (lib / "Software" / "Big Bundle" / "Big Game" / "big.zip").read_bytes() == BIG
+    assert fake.cdn_gets[0][2].get("Range") == "bytes={0}-".format(held)
+    assert not (lib / "Big Bundle").exists()
+
+
+def test_files_of_other_bundles_are_not_moved(tmp_path):
+    # Only the platform folder may differ: a file elsewhere under
+    # another name (a bundle Humble renamed) is left alone
+    lib = tmp_path / "lib"
+    stray = lib / "Old Name" / "Comic" / "one.pdf"
+    stray.parent.mkdir(parents=True)
+    stray.write_bytes(b"something else")
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True).start()
+    assert stray.read_bytes() == b"something else"
+
+
+def test_reorganize_moves_and_downloads_nothing(tmp_path, caplog):
+    import logging
+
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
+    lib = tmp_path / "lib"
+    # One file never downloaded: reorganizing must not fetch it
+    (lib / "Mixed Bundle" / "Game" / "game.exe").unlink()
+    caplog.set_level(logging.INFO)
+
+    fake = FakeHumble(*mixed_bundle())
+    library(tmp_path, fake, jobs=1, by_platform=True, reorganize=True).start()
+    assert fake.cdn_gets == []
+    assert files_under(lib) == [
+        "Audio/Mixed Bundle/Audiobook/two.pdf",
+        "Books/Mixed Bundle/Comic/one.pdf",
+    ]
+    assert not (lib / "Software").exists(), "no empty folders for what is not there"
+    assert "2 file(s) were moved into the Books" in caplog.text
+
+    caplog.clear()
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True).start()
+    assert "Nothing to move" in caplog.text
+
+
+def test_reorganize_is_not_for_the_config_file_and_goes_alone(capsys):
+    from humblebundle_downloader import config
+    from humblebundle_downloader.cli import parse_args
+
+    assert "reorganize" in config.NOT_IN_CONFIG
+    assert parse_args(["-l", "x", "-s", "y", "--reorganize", "--by-platform", "--dry-run"]).reorganize
+    with pytest.raises(SystemExit):
+        parse_args(["-l", "x", "-s", "y", "--reorganize", "--verify"])
+    assert "--reorganize goes with" in capsys.readouterr().err

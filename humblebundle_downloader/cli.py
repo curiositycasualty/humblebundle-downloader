@@ -97,6 +97,26 @@ def parse_args(args, environ=None):
         ),
     )
     parser.add_argument(
+        "--by-platform",
+        action="store_true",
+        help=(
+            "Put each file under a top folder for its kind: Books (ebooks "
+            "and comics), Audio, Video or Software (games and the rest), "
+            "with the bundle and product folders beneath. Files already "
+            "downloaded are moved into place, and moved back out if it is "
+            "turned off again"
+        ),
+    )
+    parser.add_argument(
+        "--reorganize",
+        action="store_true",
+        help=(
+            "Download nothing: move the files already downloaded into the "
+            "layout --by-platform gives (or, without it, back out of the "
+            "platform folders). Try it with --dry-run first"
+        ),
+    )
+    parser.add_argument(
         "-u",
         "--update",
         action="store_true",
@@ -299,6 +319,10 @@ def parse_args(args, environ=None):
         parser.error("one of the arguments -c/--cookie-file -s/--session-auth is required")
     if parsed.fix_garbled_names and (parsed.verify or parsed.diagnose or parsed.reset_cache):
         parser.error("--fix-garbled-names goes on its own (with --dry-run to see what it would do)")
+    if parsed.reorganize and (parsed.verify or parsed.diagnose or parsed.reset_cache
+                              or parsed.fix_garbled_names):
+        parser.error("--reorganize goes with --by-platform and --dry-run, not with "
+                     "--verify, --diagnose, --reset-cache or --fix-garbled-names")
     if parsed.reset_cache and (parsed.verify or parsed.diagnose):
         parser.error("--reset-cache only goes with a download run: --verify needs the cache it would set aside")
     if not parsed.library_path and not parsed.diagnose:
@@ -592,6 +616,8 @@ def cli():
             trove=cli_args.trove,
             vault=cli_args.vault,
             update=cli_args.update,
+            by_platform=cli_args.by_platform,
+            reorganize=cli_args.reorganize,
             dry_run=cli_args.dry_run,
             print_urls=cli_args.print_urls,
             print_checksums=cli_args.print_checksums,

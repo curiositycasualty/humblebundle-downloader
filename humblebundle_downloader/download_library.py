@@ -27,6 +27,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from . import auto_jobs
+from .platform_folders import FOLDERS
 from .auto_jobs import JobGate, JobTuner
 from .cache import CacheMixin
 from .errors import (
@@ -97,6 +98,8 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         log_skipped=True,
         listener=None,
         reset_cache=False,
+        by_platform=False,
+        reorganize=False,
     ):
         self.library_path = library_path
         # "auto" runs as many workers as it might ever want, and a gate
@@ -222,6 +225,12 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         # not know about, which is every file after the site rebuild:
         # bundles are keyed by new ids, so no old cache entry matches
         self.adopted_count = 0
+        # Files moved into (or out of) platform folders, for --by-platform
+        self.by_platform = bool(by_platform)
+        self.relocated_count = 0
+        # --reorganize: only move files into this run's layout
+        self.reorganize = bool(reorganize)
+        self._platform_folders = None
         # Files Humble has replaced without updating its listing
         self.stale_listings = 0
         # (path, why) for every file this run gave up on, so the run can
@@ -427,7 +436,7 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
             self._restore_interrupt_handler(previous_handler)
 
         self.events.run_ending()
-        if self.dry_run is True:
+        if self.dry_run is True and not self.reorganize:
             self._log_dry_run_summary()
 
         if self._tuner is not None and self._tuner.best:
@@ -467,6 +476,24 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 "Humble lists, so did not match its checksums. They were "
                 "kept, and their own checksums recorded in the cache".format(
                     count=self.stale_listings
+                )
+            )
+
+        if self.reorganize and not self.relocated_count:
+            logger.info(
+                "Nothing to move: every file on disk is already where "
+                "--by-platform {state} puts it".format(
+                    state="on" if self.by_platform else "off")
+            )
+        if self.relocated_count:
+            logger.info(
+                "{count} file(s) {verb} {how} the {folders} folders, as "
+                "--by-platform is {state}".format(
+                    count=self.relocated_count,
+                    verb="would be moved" if self.dry_run else "were moved",
+                    how="into" if self.by_platform else "out of",
+                    folders=", ".join(FOLDERS),
+                    state="on" if self.by_platform else "off",
                 )
             )
 

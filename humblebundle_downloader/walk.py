@@ -8,7 +8,8 @@ import time
 
 import parsel
 
-from .files import _clean_name, _coerce_size, _on_disk
+from .platform_folders import FOLDERS, folder_for, same_path, without_platform_folder
+from .files import _clean_name, _coerce_size, _on_disk, _remove_quietly
 from .formatting import _human_size
 from .humble_site import SignedUrl
 from .models import ASMJS, EXTERNAL, FILE, Order
@@ -118,12 +119,16 @@ class WalkMixin:
                 )
                 continue
 
+            # Under its platform's folder, with --by-platform
+            root = self.library_path
+            if self.by_platform:
+                root = os.path.join(root, folder_for(download.platform))
             # As spelled on disk, when it is there under another
             # Unicode form of its name
             product_folder = _on_disk(self.library_path, os.path.join(
-                self.library_path, bundle_title, product_title
+                root, bundle_title, product_title
             ))
-            if self.dry_run is False:
+            if self.dry_run is False and not self.reorganize:
                 try:
                     os.makedirs(product_folder)
                 except OSError:
@@ -197,7 +202,7 @@ class WalkMixin:
         file_type = entry.struct
         game_name = file_type["asm_config"]["display_item"]
         local_folder = os.path.join(product_folder, game_name)
-        if self.dry_run is False:
+        if self.dry_run is False and not self.reorganize:
             try:
                 os.makedirs(local_folder, exist_ok=True)
             except OSError:
@@ -217,10 +222,10 @@ class WalkMixin:
         if self._should_download_file_by_ext_and_log(asmjs_html_filename) is False:
             return
 
-        if self.dry_run is True:
+        if self.dry_run is True or self.reorganize:
             # The data files this game needs are listed inside the html
             # page, which a dry run does not fetch, so only the page
-            # itself is sized
+            # itself is sized (or, reorganizing, moved)
             try:
                 self._check_cache_and_download(
                     cache_file_key, asmjs_url, local_folder, asmjs_html_filename
@@ -231,7 +236,8 @@ class WalkMixin:
                 logger.exception(
                     "Failed to check {asmjs_url}".format(asmjs_url=asmjs_url)
                 )
-            self.unexpanded_asmjs += 1
+            if not self.reorganize:
+                self.unexpanded_asmjs += 1
             return
 
         downloaded = False
@@ -424,12 +430,18 @@ class WalkMixin:
             # Stopping: nothing more is started, whatever the walk finds
             return False
         cache_file_info = self.cache_data.get(cache_file_key, {})
+        local_file = os.path.join(local_folder, local_filename)
+
+        if self._relocate(cache_file_key, cache_file_info, local_file) and self.dry_run:
+            # Would be moved into place, not downloaded
+            raise FileExistsError
+        if self.reorganize:
+            # Moving only: nothing is downloaded
+            raise FileExistsError
 
         if cache_file_info != {} and self.update is not True:
             # Do not care about checking for updates at this time
             raise FileExistsError
-
-        local_file = os.path.join(local_folder, local_filename)
 
         if cache_file_info == {} and self._adopt(
             cache_file_key, local_file, file_size, remote_file
@@ -482,6 +494,83 @@ class WalkMixin:
                         return False
 
         return self._run_download_job(job)
+
+    def _relocate(self, cache_file_key, cache_file_info, local_file):
+        """Move a file into where this run puts it, when it is in the
+        library under the other layout: inside a platform folder when
+        --by-platform is off, or outside one when it is on. Its partial
+        download, if that is what there is, moves too. Nothing else
+        about a path is changed, so a bundle Humble has renamed is not
+        moved by this.
+
+        Returns whether something was (or, in a dry run, would be) moved
+        """
+        rel = self._library_relpath(local_file)
+        recorded = cache_file_info.get("path")
+        if recorded and same_path(recorded, rel):
+            # Where the cache says it is already: no disk access needed
+            return False
+        if os.path.lexists(local_file) or os.path.lexists(local_file + ".part"):
+            return False
+        rest = without_platform_folder(rel)
+        candidates = []
+        if recorded and same_path(without_platform_folder(recorded), rest):
+            candidates.append(recorded)
+        candidates.append(rest)
+        candidates += [folder + "/" + rest for folder in self._platform_folders_present()]
+        for candidate in candidates:
+            if same_path(candidate, rel):
+                continue
+            old = _on_disk(self.library_path, os.path.join(self.library_path, *candidate.split("/")))
+            moves = [(old, local_file)] if os.path.isfile(old) else []
+            if not moves and os.path.isfile(old + ".part"):
+                moves = [(old + ".part", local_file + ".part")]
+                if os.path.isfile(old + ".part.json"):
+                    moves.append((old + ".part.json", local_file + ".part.json"))
+            if not moves:
+                continue
+            if self.dry_run:
+                logger.debug("Would move {0} to {1}".format(old, local_file))
+            else:
+                os.makedirs(os.path.dirname(local_file), exist_ok=True)
+                for source, target in moves:
+                    os.replace(source, target)
+                logger.debug("Moved {0} to {1}".format(old, local_file))
+                if cache_file_info:
+                    cache_file_info["path"] = rel
+                    self._update_cache_data(cache_file_key, cache_file_info)
+                self._prune_empty(os.path.dirname(old))
+            with self._claim_lock:
+                self.relocated_count += 1
+            return True
+        return False
+
+    def _platform_folders_present(self):
+        """Platform folders at the top of the library, looked up once"""
+        if self._platform_folders is None:
+            self._platform_folders = [
+                folder for folder in FOLDERS
+                if os.path.isdir(os.path.join(self.library_path, folder))
+            ]
+        return self._platform_folders
+
+    def _prune_empty(self, folder):
+        """Remove folders a move left empty, up to the library's top"""
+        top = os.path.abspath(self.library_path)
+        folder = os.path.abspath(folder)
+        while folder != top and folder.startswith(top + os.sep):
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                return
+            if any(name != ".DS_Store" for name in names):
+                return
+            _remove_quietly(os.path.join(folder, ".DS_Store"))
+            try:
+                os.rmdir(folder)
+            except OSError:
+                return
+            folder = os.path.dirname(folder)
 
     def _claim(self, local_file):
         """First caller to ask for a destination gets it.

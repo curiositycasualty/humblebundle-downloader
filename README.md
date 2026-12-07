@@ -391,6 +391,36 @@ gives (asked with a `HEAD` where the listing is stale) is recorded afresh, so th
 walk through the library. With `--dry-run` it only acts as if the cache were empty and leaves the
 file alone. It cannot go in the settings file, and does not go with `--verify`.
 
+### Books apart from games: `--by-platform`
+
+With `--by-platform`, each file goes under a top folder for its kind, by the platform Humble gives
+it, with the bundle and product folders beneath:
+
+| Folder     | What goes there                                        |
+|------------|--------------------------------------------------------|
+| `Books`    | ebooks and comics (Humble's "ebook")                   |
+| `Audio`    | audiobooks and soundtracks                             |
+| `Video`    | video                                                  |
+| `Software` | games and software: Windows, Mac, Linux, Android, web  |
+
+It goes by platform, not by the Games, Books or Software category Humble's store gives a bundle:
+that is one label for a whole bundle, where platform is given to each item. A bundle with both
+books and games is split between them, item by item, so `Books` holds
+everything to copy to a tablet's reader and nothing else. Put `by-platform = true` in the config
+file to keep the layout for every run.
+
+Files already downloaded are moved into place rather than downloaded again, partial downloads
+included, and moved back out if the option is turned off. A download run does this for each file
+as it reaches it; `--reorganize` does it for the whole library and downloads nothing:
+
+```
+hbd --by-platform --reorganize --dry-run    # what would move
+hbd --by-platform --reorganize              # move it
+```
+
+Only the platform folder is ever changed: a file is not moved because its bundle has another name
+now. Emptied folders are removed.
+
 ### Folders with garbled names
 
 Before 0.6.0's fix, titles with characters outside ASCII were misread, so their files went into a
