@@ -41,7 +41,7 @@ def test_nothing_secret_is_shown():
     assert SECRET not in text
     assert "?t=" not in text
     for bundle_or_item in ("b1", "b2", "e1", "e2", "e3"):
-        assert " {0}".format(bundle_or_item) not in text
+        assert f" {bundle_or_item}" not in text
 
 
 def test_signed_out_fails_at_the_listing_and_skips_what_needs_it():

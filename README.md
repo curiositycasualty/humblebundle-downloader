@@ -568,3 +568,14 @@ No test touches the network: `tests/conftest.py` fails any that tries, so the su
 on Humble being up or on an account being signed in. GitHub Actions runs the lint and the tests on
 Linux and macOS, on the oldest and newest Python supported, for every push and pull request.
 
+
+Some conventions, so the code reads the same throughout:
+
+- Messages use f-strings. A long message spread over several lines, whose values are worked out in
+  the call itself, keeps `.format()` with named fields instead, so each value has a name rather
+  than an expression buried mid-sentence
+- Counts in messages go through `formatting.plural(n, "file")` and `were(n)`: "1 file was",
+  "3 files were", never "file(s)"
+- A line is either shown and kept in the run log (the module's `logger`), or kept in the run log
+  only (`logs.to_log_file("topic")`). There are no other levels
+- Every option a run takes is a field of `settings.Settings`, documented there

@@ -36,16 +36,14 @@ def _unique_keys(keys):
 def _order_error(order):
     """Best explanation available for an order with no product data"""
     if not isinstance(order, dict):
-        return "the api returned {kind}, not an order".format(
-            kind=type(order).__name__
-        )
+        return f"the api returned {type(order).__name__}, not an order"
 
     for key in ("_errors", "error_code", "error", "message"):
         if order.get(key):
-            return "the api said {detail}".format(detail=order[key])
+            return f"the api said {order[key]}"
 
     known = ", ".join(sorted(order.keys())) or "nothing"
-    return "no product data in the response (keys: {known})".format(known=known)
+    return f"no product data in the response (keys: {known})"
 
 
 class WalkMixin:
@@ -57,10 +55,10 @@ class WalkMixin:
         meant only the Trove, so it now means only the vault, which is
         what the Trove became
         """
-        if self.trove is not True:
+        if not self.trove:
             for order_id, order in self.site.orders(keys=self.purchase_keys or None):
                 yield order_id, order
-        if self.trove is True or self.vault is True:
+        if self.trove or self.vault:
             yield self.site.vault()
 
     def _process_order(self, order_id, order):
@@ -71,7 +69,7 @@ class WalkMixin:
         try:
             order = Order.from_legacy(order_id, order)
         except (KeyError, TypeError, AttributeError) as error:
-            self._skip_order(order_id, "unreadable ({0!r})".format(error))
+            self._skip_order(order_id, f"unreadable ({error!r})")
             return
 
         bundle_title = _clean_name(order.title)
@@ -85,14 +83,12 @@ class WalkMixin:
         """One unusable order must not take the whole run down with it"""
         self.skipped_orders.append(order_id)
         logger.error(
-            "Skipping order {order_id}: {reason}".format(
-                order_id=order_id, reason=reason
-            )
+            f"Skipping order {order_id}: {reason}"
         )
 
     def _rename_old_file(self, local_filename, append_str):
         # Check if older file exists, if so rename
-        if os.path.isfile(local_filename) is True:
+        if os.path.isfile(local_filename):
             # Keeps the previous version beside the new one, by design.
             # Split on the name only: a dot in a folder name, or a file
             # with no extension at all (some game downloads), must not
@@ -103,12 +99,10 @@ class WalkMixin:
                 stem, ext = name, ""
             new_name = os.path.join(
                 folder,
-                "{stem}_{append_str}{ext}".format(
-                    stem=stem, append_str=append_str, ext="." + ext if ext else ""
-                ),
+                f"{stem}_{append_str}{'.' + ext if ext else ''}",
             )
             os.rename(local_filename, new_name)
-            logger.info("Renamed older file to {new_name}".format(new_name=new_name))
+            logger.info(f"Renamed older file to {new_name}")
 
     def _process_product(self, order_id, bundle_title, product):
         product_title = _clean_name(product.title)
@@ -121,11 +115,9 @@ class WalkMixin:
             self._sweep_product(bundle_title, product_title, product)
 
     def _process_platform_download(self, order_id, bundle_title, product_title, download):
-        if self._should_download_platform(download.platform) is False:
+        if not self._should_download_platform(download.platform):
             self._log_skip(
-                "Skipping {platform} for {product_title}".format(
-                    platform=download.platform, product_title=product_title
-                )
+                f"Skipping {download.platform} for {product_title}"
             )
             return
 
@@ -154,24 +146,16 @@ class WalkMixin:
                     self._process_asmjs(order_id, product_folder, entry)
                 elif entry.kind == EXTERNAL:
                     logger.info(
-                        "External url found: {bundle_title}/{product_title} : {url}".format(
-                            bundle_title=bundle_title,
-                            product_title=product_title,
-                            url=entry.url,
-                        )
+                        f"External url found: {bundle_title}/{product_title} : {entry.url}"
                     )
                 else:
                     logger.info(
-                        "No downloadable urls found: {bundle_title}/{product_title}".format(
-                            bundle_title=bundle_title, product_title=product_title
-                        )
+                        f"No downloadable urls found: {bundle_title}/{product_title}"
                     )
                     logger.info(entry.struct)
             except Exception:
                 logger.exception(
-                    "Failed to download this 'file':\n{struct}".format(
-                        struct=entry.struct
-                    )
+                    f"Failed to download this 'file':\n{entry.struct}"
                 )
 
     def _process_file(self, order_id, product_folder, entry):
@@ -190,7 +174,7 @@ class WalkMixin:
                 entry.url,
                 vault=entry.signing.vault,
             )
-        if self._should_download_file_by_ext_and_log(filename) is False:
+        if not self._should_download_file_by_ext_and_log(filename):
             return
         try:
             self._check_cache_and_download(
@@ -204,7 +188,7 @@ class WalkMixin:
         except FileExistsError:
             pass
         except Exception:
-            logger.exception("Failed to download {url}".format(url=url))
+            logger.exception(f"Failed to download {url}")
 
     def _process_asmjs(self, order_id, product_folder, entry):
         """A game playable in the browser: its page, then the data files
@@ -229,7 +213,7 @@ class WalkMixin:
             "https://www.humblebundle.com/play/asmjs/" + game_asm_name + "/" + order_id
         )
 
-        if self._should_download_file_by_ext_and_log(asmjs_html_filename) is False:
+        if not self._should_download_file_by_ext_and_log(asmjs_html_filename):
             return
 
         if not self.downloads:
@@ -244,7 +228,7 @@ class WalkMixin:
                 pass
             except Exception:
                 logger.exception(
-                    "Failed to check {asmjs_url}".format(asmjs_url=asmjs_url)
+                    f"Failed to check {asmjs_url}"
                 )
             if not self.reorganize:
                 self.unexpanded_asmjs += 1
@@ -267,7 +251,7 @@ class WalkMixin:
             pass
         except Exception:
             logger.exception(
-                "Failed to download {asmjs_url}".format(asmjs_url=asmjs_url)
+                f"Failed to download {asmjs_url}"
             )
             return
 
@@ -314,11 +298,11 @@ class WalkMixin:
             except FileExistsError:
                 continue
             except Exception:
-                logger.exception("Failed to download {url}".format(url=remote_file))
+                logger.exception(f"Failed to download {remote_file}")
                 continue
 
     def _log_url(self, url):
-        if self.print_urls is True and url:
+        if self.print_urls and url:
             if isinstance(url, SignedUrl):
                 # Asking for the list is asking for these to be signed
                 url = self._resolve_signed(url)
@@ -363,15 +347,11 @@ class WalkMixin:
         )
         if file_size is None:
             logger.info(
-                "Would download: {local_file} (size unknown)".format(
-                    local_file=local_file
-                )
+                f"Would download: {local_file} (size unknown)"
             )
         else:
             logger.info(
-                "Would download: {local_file} ({size})".format(
-                    local_file=local_file, size=_human_size(file_size)
-                )
+                f"Would download: {local_file} ({_human_size(file_size)})"
             )
         self._log_url(remote_file)
 
@@ -416,8 +396,7 @@ class WalkMixin:
         )
         if unknown_count > 0:
             logger.info(
-                "{count} of those did not report a size, so the "
-                "real total will be larger".format(count=unknown_count)
+                f"{unknown_count} of those did not report a size, so the real total will be larger"
             )
         if self.unexpanded_asmjs > 0:
             logger.info(
@@ -451,7 +430,7 @@ class WalkMixin:
             # Moving only: nothing is downloaded
             raise FileExistsError
 
-        if cache_file_info != {} and self.update is not True:
+        if cache_file_info and not self.update:
             # Do not care about checking for updates at this time
             raise FileExistsError
 
@@ -462,15 +441,13 @@ class WalkMixin:
 
         if not self._claim(local_file):
             detail.info(
-                "Already handled this run, as part of another order: {local_file}".format(
-                    local_file=os.path.abspath(local_file)
-                )
+                f"Already handled this run, as part of another order: {os.path.abspath(local_file)}"
             )
             raise FileExistsError
 
         self._print_checksum(local_file, hashes)
 
-        if self.dry_run is True:
+        if self.dry_run:
             self._check_pending_download(
                 remote_file,
                 local_file,
@@ -493,7 +470,7 @@ class WalkMixin:
 
         self.events.file_queued()
 
-        if self._queue is not None and synchronous is False:
+        if self._queue is not None and not synchronous:
             # Hand it to a worker. Waits while the queue is full, which
             # keeps traversal from running away from the downloads, but
             # not past a stop
@@ -524,7 +501,7 @@ class WalkMixin:
         repeated = len(keys) - len(unique)
         if repeated:
             logger.info(
-                "Ignoring {keys}".format(keys=plural(repeated, "repeated purchase key"))
+                f"Ignoring {plural(repeated, 'repeated purchase key')}"
             )
         return unique
 
@@ -551,6 +528,6 @@ class WalkMixin:
                 "replaced since will not match its listing"
             )
         if sha1:
-            self.events.output("{sha1}  {path}".format(sha1=sha1, path=path))
+            self.events.output(f"{sha1}  {path}")
         else:
-            self.events.output("# no sha1 listed: {path}".format(path=path))
+            self.events.output(f"# no sha1 listed: {path}")

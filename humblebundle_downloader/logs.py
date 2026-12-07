@@ -76,7 +76,7 @@ def open_run_log(library_path, keep=KEEP, now=None, dry_run=False):
     folder = os.path.join(library_path, LOG_DIR)
     stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
     prefix = "dry-run-" if dry_run else "hbd-"
-    path = os.path.join(folder, "{0}{1}.log".format(prefix, stamp))
+    path = os.path.join(folder, f"{prefix}{stamp}.log")
     try:
         os.makedirs(folder, exist_ok=True)
         handler = logging.FileHandler(path, encoding="utf-8")

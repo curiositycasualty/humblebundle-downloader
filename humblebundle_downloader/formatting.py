@@ -7,15 +7,15 @@ def _human_size(num_bytes):
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if abs(size) < 1024 or unit == "TiB":
             if unit == "B":
-                return "{size:.0f} {unit}".format(size=size, unit=unit)
-            return "{size:.2f} {unit}".format(size=size, unit=unit)
+                return f"{size:.0f} {unit}"
+            return f"{size:.2f} {unit}"
         size /= 1024
 
 
 def plural(count, word, many=None):
     """"1 file", "3 files". `many` for a word that does not just take
     an s: plural(n, "copy", "copies")"""
-    return "{0} {1}".format(count, word if count == 1 else (many or word + "s"))
+    return f"{count} {word if count == 1 else many or word + 's'}"
 
 
 def were(count):
@@ -29,10 +29,10 @@ def _human_duration(seconds):
     hours, rest = divmod(seconds, 3600)
     minutes, seconds = divmod(rest, 60)
     if hours:
-        return "{0}h {1:02d}m {2:02d}s".format(hours, minutes, seconds)
+        return f"{hours}h {minutes:02d}m {seconds:02d}s"
     if minutes:
-        return "{0}m {1:02d}s".format(minutes, seconds)
-    return "{0}s".format(seconds)
+        return f"{minutes}m {seconds:02d}s"
+    return f"{seconds}s"
 
 
 def _format_clock(seconds):
@@ -41,12 +41,8 @@ def _format_clock(seconds):
         return "--:--"
     seconds = int(seconds)
     if seconds >= 3600:
-        return "{hours:02d}:{minutes:02d}h".format(
-            hours=seconds // 3600, minutes=(seconds % 3600) // 60
-        )
-    return "{minutes:02d}:{seconds:02d}".format(
-        minutes=seconds // 60, seconds=seconds % 60
-    )
+        return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}h"
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
 def _fit(text, width):

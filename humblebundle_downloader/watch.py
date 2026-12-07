@@ -160,24 +160,22 @@ class Watch:
             return
         transfer = max(0.0, flow.last_data - flow.started)
         parts = [
-            "waited for a slot {0}".format(_seconds(flow.queued_wait)),
-            "connected in {0}".format(_seconds(flow.connect)),
-            "transfer {0}".format(_seconds(transfer)),
+            f"waited for a slot {_seconds(flow.queued_wait)}",
+            f"connected in {_seconds(flow.connect)}",
+            f"transfer {_seconds(transfer)}",
         ]
         if flow.network or flow.disk:
             parts[-1] += " ({0} waiting on the network, {1} writing to the drive)".format(
                 _seconds(flow.network), _seconds(flow.disk))
         if flow.stalls:
-            parts[-1] += " ({0}, {1} with no data)".format(
-                plural(flow.stalls, "stall"), _seconds(flow.stalled))
+            parts[-1] += f" ({plural(flow.stalls, 'stall')}, {_seconds(flow.stalled)} with no data)"
         if flow.resets:
             parts.append(plural(flow.resets, "reconnection"))
         if ok:
             parts.append("finishing {0}{1}".format(
                 _seconds(finishing),
-                " (waiting for the cache {0})".format(_seconds(cache_wait)) if cache_wait >= 0.05 else ""))
-        timing.info("{name} {how}, {size}: {parts}".format(
-            name=flow.name, how=how, size=_human_size(size), parts=", ".join(parts)))
+                f" (waiting for the cache {_seconds(cache_wait)})" if cache_wait >= 0.05 else ""))
+        timing.info(f"{flow.name} {how}, {_human_size(size)}: {', '.join(parts)}")
 
     # -- the watcher ---------------------------------------------------
 
@@ -287,7 +285,7 @@ class Watch:
             "In the last {secs}: {n} in flight at {total}/s in all{stalled}; slowest "
             "{slow} at {slow_rate}/s, fastest {fast} at {fast_rate}/s{split}".format(
                 secs=_seconds(elapsed), n=len(flows), total=_human_size(total),
-                stalled=", {0} stalled".format(stalled) if stalled else "",
+                stalled=f", {stalled} stalled" if stalled else "",
                 slow=slowest.name, slow_rate=_human_size(max(0, slowest_rate)),
                 fast=fastest.name, fast_rate=_human_size(max(0, fastest_rate)),
                 split="; of the downloads' time, {0:.0f}% went waiting on the network "
@@ -309,5 +307,5 @@ class Watch:
 
 def _seconds(value):
     if value < 60:
-        return "{0:.1f}s".format(value)
+        return f"{value:.1f}s"
     return _human_duration(value)

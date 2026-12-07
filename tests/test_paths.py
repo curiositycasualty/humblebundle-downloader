@@ -71,7 +71,7 @@ def test_the_part_of_a_path_that_is_a_file_is_named(tmp_path):
     (tmp_path / "Bundle").mkdir()
     (tmp_path / "Bundle" / "Game").write_text("a file where a folder goes")
     assert _path_conflict(str(tmp_path), str(tmp_path / "Bundle" / "Game" / "sub")) == (
-        "{0} is a file, not a folder".format(tmp_path / "Bundle" / "Game"))
+        f"{tmp_path / 'Bundle' / 'Game'} is a file, not a folder")
     assert _path_conflict(str(tmp_path), str(tmp_path / "Bundle")) is None
 
 
@@ -99,5 +99,5 @@ def test_a_folder_that_cannot_be_made_is_named_in_full(tmp_path, caplog):
     dl.start()
     folder = os.path.abspath(lib / "Sweet Farm" / "Game")
     message = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("Cannot create"))
-    assert message.startswith("Cannot create the folder {0} for game.exe: ".format(folder))
-    assert message.endswith("({0} is a file, not a folder)".format(folder))
+    assert message.startswith(f"Cannot create the folder {folder} for game.exe: ")
+    assert message.endswith(f"({folder} is a file, not a folder)")

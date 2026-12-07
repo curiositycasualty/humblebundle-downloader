@@ -109,9 +109,7 @@ class TransferMixin:
 
         if head_r.status_code != 200:
             detail.info(
-                "File unavailable {remote_file} status code {status_code}".format(
-                    remote_file=remote_file, status_code=head_r.status_code
-                )
+                f"File unavailable {remote_file} status code {head_r.status_code}"
             )
             return None
 
@@ -141,7 +139,7 @@ class TransferMixin:
                 folder=folder,
                 name=os.path.basename(local_file),
                 reason=error.strerror or error,
-                culprit=" ({0})".format(culprit) if culprit else "",
+                culprit=f" ({culprit})" if culprit else "",
             )
         )
 
@@ -165,7 +163,7 @@ class TransferMixin:
         """
         headers = None
         if range_start:
-            headers = {"Range": "bytes={start}-".format(start=range_start)}
+            headers = {"Range": f"bytes={range_start}-"}
             if if_range:
                 headers["If-Range"] = if_range
 
@@ -196,8 +194,7 @@ class TransferMixin:
         except Exception:
             pass
         detail.info(
-            "The download url for {name} was refused, signing a fresh "
-            "one".format(name=url.filename)
+            f"The download url for {url.filename} was refused, signing a fresh one"
         )
         resolved = self._resolve_signed(url, refresh=True)
         if resolved is None:
@@ -216,9 +213,7 @@ class TransferMixin:
         except Exception as error:
             self._thread_local.trouble = "Humble gave no download url for it"
             logger.error(
-                "Could not get a download url for {name}: {error}".format(
-                    name=url.filename, error=error
-                )
+                f"Could not get a download url for {url.filename}: {error}"
             )
         return None
 
@@ -236,9 +231,7 @@ class TransferMixin:
                 kwargs.setdefault("timeout", DOWNLOAD_TIMEOUT)
                 response = getattr(self._session(), method)(url, **kwargs)
             except Exception:
-                trouble = "Failed to {method} {url}".format(
-                    method=method.upper(), url=url
-                )
+                trouble = f"Failed to {method.upper()} {url}"
                 if quiet:
                     detail.info(trouble)
                 else:
@@ -255,8 +248,7 @@ class TransferMixin:
                 pass
 
         exhausted = (
-            "Giving up on {url}: still throttled after {count} "
-            "attempts".format(url=url, count=self.retries + 1)
+            f"Giving up on {url}: still throttled after {self.retries + 1} attempts"
         )
         if quiet:
             detail.info(exhausted)
@@ -313,14 +305,12 @@ class TransferMixin:
         # Check to see if the file still exists
         if remote_file_r.status_code not in (200, 206):
             detail.info(
-                "File unavailable {remote_file} status code {status_code}".format(
-                    remote_file=remote_file, status_code=remote_file_r.status_code
-                )
+                f"File unavailable {remote_file} status code {remote_file_r.status_code}"
             )
             self._note_skip()
             self._record_failure(
                 os.path.join(local_folder, local_filename),
-                "the server answered http {0}".format(remote_file_r.status_code),
+                f"the server answered http {remote_file_r.status_code}",
             )
             return False
 
@@ -474,9 +464,7 @@ class TransferMixin:
                 )
             else:
                 logger.error(
-                    "Failed to download file {local_filename}".format(
-                        local_filename=local_filename
-                    )
+                    f"Failed to download file {local_filename}"
                 )
                 self._record_failure(local_filename, str(e) or type(e).__name__)
 
@@ -550,17 +538,14 @@ class TransferMixin:
         done = done or 0
         moved = done if fetched is None else fetched
         rate = moved / elapsed if elapsed > 0 else None
-        speed = ", avg {0}/s".format(_human_size(rate)) if rate else ""
+        speed = f", avg {_human_size(rate)}/s" if rate else ""
         earlier = ""
         if carried and carried >= done:
             earlier = ", all from an earlier run"
         elif carried:
-            earlier = ", {0} of it from an earlier run".format(_human_size(carried))
+            earlier = f", {_human_size(carried)} of it from an earlier run"
         if not stopped:
-            line = "Downloaded {name}: {size}{earlier} in {elapsed:.1f}s{speed}".format(
-                name=name, size=_human_size(done), earlier=earlier,
-                elapsed=elapsed, speed=speed
-            )
+            line = f"Downloaded {name}: {_human_size(done)}{earlier} in {elapsed:.1f}s{speed}"
         elif total:
             line = (
                 "{verb} {name} at {pct}% ({done} of {total}{earlier}) after "
@@ -576,9 +561,7 @@ class TransferMixin:
                 )
             )
         else:
-            line = "{verb} {name} after {done} in {elapsed:.1f}s{speed}".format(
-                verb=verb, name=name, done=_human_size(done), elapsed=elapsed, speed=speed
-            )
+            line = f"{verb} {name} after {_human_size(done)} in {elapsed:.1f}s{speed}"
         if stopped and resumable and done:
             line += "; the next run carries on from there"
         logger.info(line)
@@ -610,7 +593,7 @@ class TransferMixin:
         # The block already shows what is in flight, and a line per start
         # on top of a line per finish just scrolls the history away
         (detail.info if self.events.shows_transfers else logger.info)(
-            "Downloading: {local_filename}".format(local_filename=local_filename)
+            f"Downloading: {local_filename}"
         )
 
         if resume is not None:
@@ -663,8 +646,7 @@ class TransferMixin:
                             # sending this file consistently, so another
                             # try would only fetch them a third time
                             raise RepeatedMismatch(
-                                "{0}, and the same again when downloaded a "
-                                "second time".format(error)
+                                f"{error}, and the same again when downloaded a second time"
                             ) from error
                         mismatched = error.actual
                         raise
@@ -681,11 +663,9 @@ class TransferMixin:
                     self._count_discarded(_file_size(part_file) or 0)
                     if self._thread_local.carried:
                         timing.info(
-                            "{0} failed its checksum after being picked up from "
-                            "{1} an earlier run left".format(
-                                label, _human_size(self._thread_local.carried)))
-                    detail.info("Removed {0}: it failed its checksum".format(
-                        os.path.abspath(part_file)))
+                            f"{label} failed its checksum after being picked up from "
+                            f"{_human_size(self._thread_local.carried)} an earlier run left")
+                    detail.info(f"Removed {os.path.abspath(part_file)}: it failed its checksum")
                     _remove_quietly(part_file)
                     already = 0
                 else:
@@ -722,7 +702,7 @@ class TransferMixin:
                     if append else "the server started it again from nothing (http {0})".format(
                         getattr(response, "status_code", "?")),
                 ))
-                if append is False:
+                if not append:
                     already = 0
                     self._thread_local.carried = 0
 
@@ -785,7 +765,7 @@ class TransferMixin:
                     theirs=_human_size(sum(f[2] for f in kept)),
                 )
             )
-        if self.dry_run is True:
+        if self.dry_run:
             return
         report = os.path.join(self.library_path, SMALLER_REPORT)
         rows = {}
@@ -802,7 +782,7 @@ class TransferMixin:
             rel = os.path.relpath(path, self.library_path)
             rows[rel] = "\t".join(
                 [rel, kind, str(before), str(after),
-                 "{0:.0f}%".format(100.0 * after / before), today]
+                 f"{100.0 * after / before:.0f}%", today]
             )
         try:
             with open(report, "w") as handle:
@@ -812,9 +792,9 @@ class TransferMixin:
                 )
                 for rel in sorted(rows):
                     handle.write(rows[rel] + "\n")
-            logger.info("The list is in {0}".format(report))
+            logger.info(f"The list is in {report}")
         except OSError as error:
-            logger.warning("Could not write {0}: {1}".format(report, error))
+            logger.warning(f"Could not write {report}: {error}")
 
     def _listing_is_stale(self, label, part_file, listed_size):
         """Whether a checksum that does not match is Humble's listing
@@ -836,13 +816,9 @@ class TransferMixin:
                     (part_file[: -len(".part")], listed_size, arrived, "downloaded")
                 )
         logger.warning(
-            "{name} is not the version Humble lists ({listed}, the server "
-            "sent {arrived}): keeping what the server sent, with its own "
-            "checksum".format(
-                name=label,
-                listed=_human_size(listed_size),
-                arrived=_human_size(arrived),
-            )
+            f"{label} is not the version Humble lists ({_human_size(listed_size)}, the server "
+            f"sent {_human_size(arrived)}): keeping what the server sent, with its own "
+            "checksum"
         )
         return True
 
@@ -854,11 +830,7 @@ class TransferMixin:
         actual = hasher.hexdigest().lower()
         if expected and actual != expected:
             error = ChecksumMismatch(
-                "{algorithm} of {label} is {actual}, expected "
-                "{expected}".format(
-                    algorithm=algorithm, label=label,
-                    actual=actual, expected=expected,
-                )
+                f"{algorithm} of {label} is {actual}, expected {expected}"
             )
             error.actual = actual
             raise error
@@ -914,18 +886,17 @@ class TransferMixin:
             if start != already:
                 misfit = (
                     "it did not say where it starts" if start is None
-                    else "it starts at byte {0:,}, not {1:,}".format(start, already)
+                    else f"it starts at byte {start:,}, not {already:,}"
                 )
             elif validator and served and not _same_validator(served, validator):
                 misfit = "it is of a different version of the file"
             elif known_total and total and total != known_total:
-                misfit = "the file is now {0}, not {1}".format(
-                    _human_size(total), _human_size(known_total))
+                misfit = f"the file is now {_human_size(total)}, not {_human_size(known_total)}"
             if misfit is not None:
                 logger.warning(
-                    "{name}: the server's answer to carrying on from {at} does "
-                    "not fit what is on disk ({why}), so taking it from the "
-                    "top".format(name=name, at=_human_size(already), why=misfit)
+                    f"{name}: the server's answer to carrying on from {_human_size(already)} does "
+                    f"not fit what is on disk ({misfit}), so taking it from the "
+                    "top"
                 )
                 _close_quietly(response)
                 return self._from_the_top(remote_file, part_file)
@@ -986,9 +957,8 @@ class TransferMixin:
         loud = size >= REREAD_NOTE
         if loud:
             logger.info(
-                "Re-reading the {size} of {name} already on disk, so the "
-                "finished file can be checked".format(
-                    size=_human_size(size), name=label)
+                f"Re-reading the {_human_size(size)} of {label} already on disk, so the "
+                "finished file can be checked"
             )
         began = time.monotonic()
         done = 0
@@ -1007,8 +977,7 @@ class TransferMixin:
             with self._notice_lock:
                 self._rereading.pop(label, None)
         if loud:
-            timing.info("{name}: re-read {size} in {took:.1f}s".format(
-                name=label, size=_human_size(size), took=time.monotonic() - began))
+            timing.info(f"{label}: re-read {_human_size(size)} in {time.monotonic() - began:.1f}s")
 
     def _note_range_unsupported(self):
         with self._notice_lock:
@@ -1065,9 +1034,7 @@ class TransferMixin:
 
         if total is not None and written < total:
             raise ValueError(
-                "Download did not complete, {written} of {total} bytes".format(
-                    written=written, total=total
-                )
+                f"Download did not complete, {written} of {total} bytes"
             )
         if total is not None and written > total:
             logger.warning("Downloaded more content than expected")

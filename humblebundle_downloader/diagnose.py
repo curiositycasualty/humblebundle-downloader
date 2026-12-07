@@ -71,12 +71,12 @@ def run(site, session, report=None):
         response = site._get(LIBRARY_PATH)
         final = urlsplit(getattr(response, "url", "") or "").netloc or "the site"
         ok = response.status_code == 200
-        note("Site", PASS if ok else FAIL, "{0} answered http {1}".format(final, response.status_code))
+        note("Site", PASS if ok else FAIL, f"{final} answered http {response.status_code}")
     except NotSignedIn:
         note("Site", FAIL, "the library page sent us to sign in: the cookie is not accepted")
         ok = False
     except Exception as error:
-        note("Site", FAIL, "could not reach it: {0}".format(_short(error)))
+        note("Site", FAIL, f"could not reach it: {_short(error)}")
         ok = False
 
     # 2. Which cookies are sent (names only)
@@ -84,11 +84,11 @@ def run(site, session, report=None):
     if sent:
         detail = ", ".join(sorted(sent))
         if elsewhere:
-            detail += " (also held, for other hosts: {0})".format(", ".join(sorted(elsewhere)))
+            detail += f" (also held, for other hosts: {', '.join(sorted(elsewhere))})"
         note("Cookies", PASS, detail)
     else:
         note("Cookies", FAIL, "none are sent to the site" + (
-            " (held for other hosts: {0})".format(", ".join(sorted(elsewhere))) if elsewhere else ""))
+            f" (held for other hosts: {', '.join(sorted(elsewhere))})" if elsewhere else ""))
 
     # 3. The server actions hbd calls, found by name in the site's scripts
     actions = {}
@@ -96,7 +96,7 @@ def run(site, session, report=None):
         try:
             actions.update(site._actions_on(LIBRARY_PATH))
         except Exception as error:
-            note("Actions", FAIL, "could not read the library page's scripts: {0}".format(_short(error)))
+            note("Actions", FAIL, f"could not read the library page's scripts: {_short(error)}")
     # 4. Signed in, and the listing reads
     entries = []
     if ok and LIST_ACTION in actions:
@@ -108,13 +108,14 @@ def run(site, session, report=None):
             types = {}
             for entry in entries:
                 types[entry.get("type")] = types.get(entry.get("type"), 0) + 1
-            listed = "{0} entries".format("{:,}".format(total) if isinstance(total, int) else "?")
-            kinds = ", ".join("{0} {1}".format(n, t) for t, n in sorted(types.items(), key=lambda x: -x[1]))
-            note("Signed in", PASS, "the library lists {0}; the first {1}: {2}".format(listed, len(entries), kinds or "none"))
+            count = f"{total:,}" if isinstance(total, int) else "?"
+            listed = f"{count} entries"
+            kinds = ", ".join(f"{n} {t}" for t, n in sorted(types.items(), key=lambda x: -x[1]))
+            note("Signed in", PASS, f"the library lists {listed}; the first {len(entries)}: {kinds or 'none'}")
         except NotSignedIn:
             note("Signed in", FAIL, "the listing says not signed in: the cookie has expired or is wrong")
         except Exception as error:
-            note("Signed in", FAIL, "the listing failed: {0}".format(_short(error)))
+            note("Signed in", FAIL, f"the listing failed: {_short(error)}")
     elif ok:
         note("Signed in", SKIP, "no listing action to ask with")
     else:
@@ -138,7 +139,7 @@ def run(site, session, report=None):
             else:
                 note("Bundle page", FAIL, "a bundle page read, but no files were found in it: its layout has changed")
         except Exception as error:
-            note("Bundle page", FAIL, "could not read one: {0}".format(_short(error)))
+            note("Bundle page", FAIL, f"could not read one: {_short(error)}")
     else:
         note("Bundle page", SKIP, "no downloadable bundle among the first entries listed")
 
@@ -211,5 +212,4 @@ def _short(error):
 
 
 def format_check(check):
-    return "{mark} {name}: {detail}".format(
-        mark=MARKS[check.status], name=check.name, detail=check.detail)
+    return f"{MARKS[check.status]} {check.name}: {check.detail}"

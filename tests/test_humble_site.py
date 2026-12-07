@@ -69,7 +69,7 @@ def rsc(*rows):
     lines.append("3:HL[\"/_next/static/css/x.css\",\"style\"]")
     for number, row in enumerate(rows, start=4):
         # Raw UTF-8, as Humble sends it, not \u escapes
-        lines.append("{:x}:{}".format(number, json.dumps(row, ensure_ascii=False)))
+        lines.append(f"{number:x}:{json.dumps(row, ensure_ascii=False)}")
     return "\n".join(lines) + "\n"
 
 
@@ -625,7 +625,7 @@ def text_row(row_id, text):
     """A T row: its length is in bytes, and nothing separates it from the
     row after"""
     body = text.encode("utf-8")
-    return "{0}:T{1:x},{2}".format(row_id, len(body), text)
+    return f"{row_id}:T{len(body):x},{text}"
 
 
 def test_rows_after_a_text_row_are_not_lost():
@@ -709,7 +709,7 @@ def test_vault_and_content_signatures_are_cached_apart():
     class Site:
         def sign(self, ids, session=None, vault=False):
             calls.append((ids[0], vault))
-            return {("k", "f.zip"): "https://x/{0}".format(vault)}, None
+            return {("k", "f.zip"): f"https://x/{vault}"}, None
 
     signer = UrlSigner(Site())
     assert signer.url_for("same", "k", "f.zip") == "https://x/False"

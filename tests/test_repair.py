@@ -142,9 +142,9 @@ def test_each_file_moved_or_removed_is_logged(lib, caplog):
     repair.report(repair.plan(repair.find(str(lib), TITLES)), str(lib), True)
     assert "Would move {0} to {1}".format(
         lib / GARBLED_TURKIYE / "Book C" / "c.pdf", lib / TURKIYE / "Book C" / "c.pdf") in caplog.text
-    assert "Would remove {0}".format(lib / GARBLED_TURKIYE / "Book A" / "a.pdf") in caplog.text
+    assert f"Would remove {lib / GARBLED_TURKIYE / 'Book A' / 'a.pdf'}" in caplog.text
     caplog.clear()
     repair.apply(str(lib), repair.plan(repair.find(str(lib), TITLES)))
     assert "Moved {0} to {1}".format(
         lib / GARBLED_TURKIYE / "Book C" / "c.pdf", lib / TURKIYE / "Book C" / "c.pdf") in caplog.text
-    assert "Removed {0}, a copy".format(lib / GARBLED_TURKIYE / "Book A" / "a.pdf") in caplog.text
+    assert f"Removed {lib / GARBLED_TURKIYE / 'Book A' / 'a.pdf'}, a copy" in caplog.text

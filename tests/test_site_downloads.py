@@ -93,16 +93,16 @@ class FakeHumble(FakeSite):
             if not path.startswith("/home/library/") or "/content/" in path:
                 continue
             for ent_id in ids:
-                if '"id": "{0}"'.format(ent_id) not in text:
+                if f'"id": "{ent_id}"' not in text:
                     continue
                 # Every file of the entitlement, as the site does
                 for line in text.splitlines():
                     if ent_id not in line:
                         continue
                     for name in self.bodies:
-                        if '"web": "{0}"'.format(name) in line:
+                        if f'"web": "{name}"' in line:
                             urls.setdefault("m", {}).setdefault("k-" + name, {})[name] = (
-                                "https://cdn.example/{0}?t={1}".format(name, token)
+                                f"https://cdn.example/{name}?t={token}"
                             )
         return {"ok": True, "data": {"signedUrls": urls, "expiresAt": "2030-01-01T00:00:00Z"}}
 
@@ -127,7 +127,7 @@ class FakeHumble(FakeSite):
         if headers and headers.get("Range"):
             start = int(headers["Range"].split("=")[1].rstrip("-"))
             return CdnResponse(body[start:], 206, url, {
-                "Content-Range": "bytes {0}-{1}/{2}".format(start, len(body) - 1, len(body)),
+                "Content-Range": f"bytes {start}-{len(body) - 1}/{len(body)}",
                 "Last-Modified": changed},
                 streamed=self.streamed)
         return CdnResponse(body, 200, url, {"Last-Modified": changed}, streamed=self.streamed)
@@ -740,7 +740,7 @@ def test_the_next_run_carries_on_where_it_stopped(tmp_path, monkeypatch):
     # One request for the rest, not a second go from the top
     assert len(fake.cdn_gets) == 1
     name, _, headers = fake.cdn_gets[0]
-    assert headers.get("Range") == "bytes={0}-".format(held)
+    assert headers.get("Range") == f"bytes={held}-"
     assert headers.get("If-Range") == LAST_MODIFIED
     # And the checksum, over earlier bytes and new, matched the listing
     assert cache_of(tmp_path)["bg:big.zip"]["sha1"] == hashlib.sha1(BIG).hexdigest()
@@ -1128,7 +1128,7 @@ def test_the_runtime_is_the_last_thing_said(tmp_path, caplog):
     assert last.startswith("Took ")
     from humblebundle_downloader.formatting import _human_size
 
-    assert ", downloading {0}".format(_human_size(total)) in last
+    assert f", downloading {_human_size(total)}" in last
 
 
 def test_a_dry_run_says_how_long_it_took_without_a_download_total(tmp_path, caplog):
@@ -1482,7 +1482,7 @@ def test_no_signed_url_is_reported_as_that(tmp_path):
 # A run ends by itself when the queue was full as the walk finished
 ###
 def test_a_run_finishes_when_the_queue_was_full_at_the_end_of_the_walk(tmp_path):
-    names = ["file{0:02d}.pdf".format(n) for n in range(20)]
+    names = [f"file{n:02d}.pdf" for n in range(20)]
     bodies = {name: name.encode() * 50 for name in names}
     entries = [entry("e1", "b1", "Many", "Bundle")]
     pages = {"/home/library/b1": bundle_page("b1", "Bundle", entitlement(
@@ -1586,7 +1586,7 @@ def test_a_partial_download_moves_with_its_file(tmp_path, monkeypatch):
     fake = FakeHumble(*one_big_file(), bodies={"big.zip": BIG})
     library(tmp_path, fake, jobs=1, by_platform=True).start()
     assert (lib / "Software" / "Big Bundle" / "Big Game" / "big.zip").read_bytes() == BIG
-    assert fake.cdn_gets[0][2].get("Range") == "bytes={0}-".format(held)
+    assert fake.cdn_gets[0][2].get("Range") == f"bytes={held}-"
     assert not (lib / "Big Bundle").exists()
 
 
@@ -1757,7 +1757,7 @@ def test_a_failed_downloads_part_file_removal_is_logged(tmp_path, caplog):
     fake = FakeHumble(entries, pages, bodies={"big.zip": b"q" * len(BIG)})
     library(tmp_path, fake, jobs=1, retries=0).start()
     part = (tmp_path / "lib" / "Big Bundle" / "Big Game" / "big.zip.part").resolve()
-    assert "Removed {0}: it failed its checksum".format(part) in file_only_lines(caplog)
+    assert f"Removed {part}: it failed its checksum" in file_only_lines(caplog)
 
 
 def test_adopted_files_are_named_in_the_log(tmp_path, caplog):
@@ -1784,5 +1784,5 @@ def test_emptied_folders_removed_after_moves_are_logged(tmp_path, caplog):
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True).start()
     lib = (tmp_path / "lib").resolve()
     lines = file_only_lines(caplog)
-    assert "Removed the emptied folder {0}".format(lib / "Mixed Bundle" / "Comic") in lines
-    assert "Removed the emptied folder {0}".format(lib / "Mixed Bundle") in lines
+    assert f"Removed the emptied folder {lib / 'Mixed Bundle' / 'Comic'}" in lines
+    assert f"Removed the emptied folder {lib / 'Mixed Bundle'}" in lines

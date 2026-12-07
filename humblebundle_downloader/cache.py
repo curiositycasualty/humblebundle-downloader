@@ -152,16 +152,16 @@ class CacheMixin:
         self.adopted_count += 1
         detail.info(
             "Already on disk at the right size, so recorded in the cache rather "
-            "than downloaded: {local_file}".format(local_file=os.path.abspath(local_file))
+            f"than downloaded: {os.path.abspath(local_file)}"
         )
-        if self.dry_run is not True:
+        if not self.dry_run:
             # Whatever an earlier run left half done is not needed now
             if os.path.exists(local_file + ".part"):
                 detail.info("Removed {0}, a partial download no longer needed".format(
                     os.path.abspath(local_file + ".part")))
             _remove_quietly(local_file + ".part")
             _remove_quietly(_resume_note(local_file + ".part"))
-        if self.dry_run is not True:
+        if not self.dry_run:
             entry = {"adopted": True, "path": self._library_relpath(local_file)}
             if kept is not None:
                 entry["kept_larger"] = kept
@@ -186,26 +186,24 @@ class CacheMixin:
         if not os.path.exists(cache_file):
             logger.info("--reset-cache: there was no cache, starting from nothing")
             return {}
-        if self.dry_run is True:
+        if self.dry_run:
             logger.info(
                 "--reset-cache: acting as if the cache were empty (a dry run "
                 "leaves it as it is)"
             )
             return {}
         stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        aside = "{0}.reset-{1}.bak".format(cache_file, stamp)
+        aside = f"{cache_file}.reset-{stamp}.bak"
         try:
             os.replace(cache_file, aside)
         except OSError as error:
             raise LibraryPathError(
-                "--reset-cache could not set {0} aside: {1}".format(
-                    cache_file, error.strerror or error
-                )
+                f"--reset-cache could not set {cache_file} aside: {error.strerror or error}"
             ) from error
         logger.warning(
             "--reset-cache: starting from an empty cache. The old one is kept "
-            "as {0}; files already on disk at the right size are recorded "
-            "again rather than downloaded".format(os.path.abspath(aside))
+            f"as {os.path.abspath(aside)}; files already on disk at the right size are recorded "
+            "again rather than downloaded"
         )
         return {}
 
@@ -278,7 +276,7 @@ class CacheMixin:
             ).strftime("%Y-%m-%d")
         except ValueError:
             detail.info(
-                "Cache holds an unparseable date: {stamp!r}".format(stamp=stamp)
+                f"Cache holds an unparseable date: {stamp!r}"
             )
             return None
 
@@ -300,21 +298,14 @@ class CacheMixin:
                 _remove_quietly(os.path.join(folder, name))
 
     def _set_aside_bad_cache(self, cache_file, reason):
-        spoiled = "{cache_file}.unreadable-{stamp}".format(
-            cache_file=cache_file,
-            stamp=datetime.datetime.now().strftime("%Y%m%d-%H%M%S"),
-        )
+        spoiled = f"{cache_file}.unreadable-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
         try:
             os.replace(cache_file, spoiled)
-            kept = " Kept as {spoiled}.".format(
-                spoiled=os.path.abspath(spoiled)
-            )
+            kept = f" Kept as {os.path.abspath(spoiled)}."
         except OSError:
             kept = ""
 
         logger.warning(
-            "Could not read {name}: {reason}.{kept} Starting a new one, so "
-            "files already downloaded will be fetched again".format(
-                name=os.path.abspath(cache_file), reason=reason, kept=kept
-            )
+            f"Could not read {os.path.abspath(cache_file)}: {reason}.{kept} Starting a new one, so "
+            "files already downloaded will be fetched again"
         )

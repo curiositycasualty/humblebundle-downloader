@@ -154,9 +154,7 @@ def parse_args(args, environ=None):
         default=DEFAULT_PROGRESS_STYLE,
         choices=sorted(PROGRESS_STYLES),
         help=(
-            "Look of each download's progress bar (default: {default})".format(
-                default=DEFAULT_PROGRESS_STYLE
-            )
+            f"Look of each download's progress bar (default: {DEFAULT_PROGRESS_STYLE})"
         ),
     )
     parser.add_argument(
@@ -184,7 +182,7 @@ def parse_args(args, environ=None):
         action="store_true",
         help=(
             "Do not keep this run's log in the library's .hbd-logs folder "
-            "(by default the newest {0} runs' logs are kept there)".format(20)
+            f"(by default the newest {20} runs' logs are kept there)"
         ),
     )
     parser.add_argument(
@@ -351,7 +349,7 @@ def _mode_conflict(parsed):
             ", ".join(_flag(m) for m in modes[:-1]), _flag(modes[-1]), MODES[modes[-1]])
     for name, why in DOWNLOAD_RUN_ONLY.items():
         if getattr(parsed, name, False) and modes:
-            return "{0} cannot go with {1}. {2}".format(_flag(name), _flag(modes[0]), why)
+            return f"{_flag(name)} cannot go with {_flag(modes[0])}. {why}"
     return None
 
 
@@ -369,7 +367,7 @@ def _config_defaults(parser, args, environ):
     if not path:
         return {}, None
     if known.config and not os.path.isfile(path):
-        parser.error("no settings file at {0}".format(path))
+        parser.error(f"no settings file at {path}")
     try:
         settings = config.defaults(parser, config.load(path), path)
     except config.ConfigError as error:
@@ -380,7 +378,7 @@ def _config_defaults(parser, args, environ):
         settings.pop("cookie_file", None)
         settings.pop("session_auth", None)
     if "cookie_file" in settings and "session_auth" in settings:
-        parser.error("{0}: set cookie-file or session-auth, not both".format(path))
+        parser.error(f"{path}: set cookie-file or session-auth, not both")
     return settings, path
 
 
@@ -392,7 +390,7 @@ def jobs_value(text):
         value = int(text)
     except ValueError:
         raise argparse.ArgumentTypeError(
-            "expected a number or 'auto', not {0!r}".format(text)
+            f"expected a number or 'auto', not {text!r}"
         ) from None
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
@@ -424,7 +422,7 @@ def run_fix_names(cli_args):
 
     library_path = cli_args.library_path
     if not os.path.isdir(library_path):
-        return "No library at {0}".format(library_path)
+        return f"No library at {library_path}"
     session = DownloadLibrary(
         library_path,
         cookie_path=cli_args.cookie_file,
@@ -450,7 +448,7 @@ def run_fix_names(cli_args):
         if dry_run or not the_plan.merges:
             break
         removed = repair.apply(library_path, the_plan)
-        logger.info("Removed {0}".format(plural(removed, "emptied folder")))
+        logger.info(f"Removed {plural(removed, 'emptied folder')}")
     return 0
 
 
@@ -479,7 +477,7 @@ def run_diagnose(cli_args):
     )
     failed = [c for c in checks if c.status == diagnose.FAIL]
     if failed:
-        print("\n{0} of {1} checks failed.".format(len(failed), len(checks)))
+        print(f"\n{len(failed)} of {len(checks)} checks failed.")
     else:
         print("\nEverything hbd needs from Humble is working.")
     return 1 if failed else 0
@@ -492,7 +490,7 @@ def run_verify(library_path):
     from .verify import CHANGED, MISSING, OK, UNCHECKED, NothingToVerify, summary, verify_library, write_report
 
     if not os.path.isdir(library_path):
-        return "No library at {0}".format(library_path)
+        return f"No library at {library_path}"
     try:
         if sys.stderr.isatty():
             from rich.progress import (
@@ -527,9 +525,9 @@ def run_verify(library_path):
     )
     trouble = [r for r in results if r.status in (CHANGED, MISSING)]
     for r in trouble[:20]:
-        logger.warning("  {status}: {path}".format(status=r.status, path=r.path))
+        logger.warning(f"  {r.status}: {r.path}")
     if len(trouble) > 20:
-        logger.warning("  ...and {0} more".format(len(trouble) - 20))
+        logger.warning(f"  ...and {len(trouble) - 20} more")
     if counts[UNCHECKED]:
         logger.info(
             "Files with no checksum recorded were downloaded before hbd kept "
@@ -537,7 +535,7 @@ def run_verify(library_path):
         )
     report = write_report(library_path, results)
     if report:
-        logger.info("The full list is in {0}".format(report))
+        logger.info(f"The full list is in {report}")
     return 1 if trouble else 0
 
 
@@ -562,7 +560,7 @@ def start_run_log(cli_args):
         return None
     handler, path = open_run_log(cli_args.library_path, dry_run=cli_args.dry_run)
     if handler is None:
-        logger.warning("Not keeping a log of this run: {0}".format(path))
+        logger.warning(f"Not keeping a log of this run: {path}")
         return None
     root.addHandler(handler)
     return handler, path
@@ -572,7 +570,7 @@ def finish_run_log(run_log):
     if run_log is None:
         return
     handler, path = run_log
-    logger.info("This run's full log is in {0}".format(path))
+    logger.info(f"This run's full log is in {path}")
     logging.getLogger().removeHandler(handler)
     handler.close()
 
@@ -600,14 +598,14 @@ def cli():
         sys.exit("--exit-timeout cannot be negative")
 
     if cli_args.config_used:
-        logger.info("Settings from {0}".format(cli_args.config_used))
+        logger.info(f"Settings from {cli_args.config_used}")
         if cli_args.config_has_cookie:
             from .config import readable_by_others
 
             if readable_by_others(cli_args.config_used):
                 logger.warning(
-                    "{0} holds your Humble cookie and other users on this "
-                    "computer can read it: chmod 600 it".format(cli_args.config_used)
+                    f"{cli_args.config_used} holds your Humble cookie and other users on this "
+                    "computer can read it: chmod 600 it"
                 )
 
     if cli_args.verify:
@@ -655,8 +653,7 @@ def cli():
     except requests.exceptions.ConnectionError as error:
         # No network, a proxy in the way, or Humble is down: the
         # traceback says nothing the one line does not
-        sys.exit("Could not reach Humble Bundle: {0}".format(
-            _connection_reason(error)))
+        sys.exit(f"Could not reach Humble Bundle: {_connection_reason(error)}")
     finally:
         finish_run_log(run_log)
 

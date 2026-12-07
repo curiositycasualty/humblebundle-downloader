@@ -65,7 +65,7 @@ class LayoutMixin:
             if not pending:
                 continue
             if self.dry_run:
-                logger.info("Would move {0} to {1}".format(os.path.abspath(old), os.path.abspath(local_file)))
+                logger.info(f"Would move {os.path.abspath(old)} to {os.path.abspath(local_file)}")
                 # So the sweep of its product does not count it again
                 with self._claim_lock:
                     self._would_move.update(source for source, _ in pending)
@@ -75,7 +75,7 @@ class LayoutMixin:
                 for source, target in moves_made:
                     os.replace(source, target)
                 for source, target in moves_made:
-                    moves.info("Moved {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
+                    moves.info(f"Moved {os.path.abspath(source)} to {os.path.abspath(target)}")
                 if cache_file_info:
                     cache_file_info["path"] = rel
                     self._update_cache_data(cache_file_key, cache_file_info)
@@ -132,11 +132,11 @@ class LayoutMixin:
                         continue
                     moved += 1
                     if self.dry_run:
-                        logger.info("Would move {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
+                        logger.info(f"Would move {os.path.abspath(source)} to {os.path.abspath(target)}")
                         continue
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     os.replace(source, target)
-                    moves.info("Moved {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
+                    moves.info(f"Moved {os.path.abspath(source)} to {os.path.abspath(target)}")
             if moved:
                 with self._claim_lock:
                     self.relocated_count += moved
@@ -177,7 +177,7 @@ class LayoutMixin:
                 os.rmdir(folder)
             except OSError:
                 return
-            moves.info("Removed the emptied folder {0}".format(folder))
+            moves.info(f"Removed the emptied folder {folder}")
             folder = os.path.dirname(folder)
 
     def _report_left_behind(self):
@@ -212,4 +212,4 @@ class LayoutMixin:
                 were=were(total), they="it is" if total == 1 else "they are",
                 them="it" if total == 1 else "them"))
         for root, count in counts:
-            timing.info("Left behind: {0} in {1}".format(plural(count, "file"), root))
+            timing.info(f"Left behind: {plural(count, 'file')} in {root}")

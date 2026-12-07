@@ -45,7 +45,7 @@ def test_old_logs_are_pruned_to_the_newest(tmp_path):
     folder = tmp_path / logs.LOG_DIR
     folder.mkdir()
     for day in range(1, 26):
-        (folder / "hbd-2026-11-{0:02d}_10-00-00.log".format(day)).write_text("x")
+        (folder / f"hbd-2026-11-{day:02d}_10-00-00.log").write_text("x")
     (folder / "notes.txt").write_text("mine")
     handler, path = logs.open_run_log(str(tmp_path), keep=20, now=datetime.datetime(2026, 11, 30, 9))
     handler.close()
@@ -128,7 +128,7 @@ def test_a_dry_runs_log_is_named_apart_and_pushes_out_no_real_one(tmp_path):
     folder = tmp_path / logs.LOG_DIR
     folder.mkdir()
     for day in range(1, 4):
-        (folder / "hbd-2026-11-0{0}_09-00-00.log".format(day)).write_text("real")
+        (folder / f"hbd-2026-11-0{day}_09-00-00.log").write_text("real")
     handler, path = logs.open_run_log(str(tmp_path), keep=3, dry_run=True,
                                       now=datetime.datetime(2026, 12, 1, 9))
     handler.close()

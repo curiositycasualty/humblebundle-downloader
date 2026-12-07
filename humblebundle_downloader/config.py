@@ -50,9 +50,9 @@ def load(path):
     except FileNotFoundError:
         return {}
     except tomllib.TOMLDecodeError as error:
-        raise ConfigError("{0} is not valid TOML: {1}".format(path, error)) from error
+        raise ConfigError(f"{path} is not valid TOML: {error}") from error
     except OSError as error:
-        raise ConfigError("Could not read {0}: {1}".format(path, error.strerror or error)) from error
+        raise ConfigError(f"Could not read {path}: {error.strerror or error}") from error
     return data
 
 
@@ -70,14 +70,14 @@ def defaults(parser, data, path):
         action = actions.get(name)
         if action is None or action.dest in NOT_IN_CONFIG:
             hint = " (that is chosen on the command line)" if action is not None else ""
-            raise ConfigError("{0}: '{1}' is not a setting hbd has{2}".format(path, key, hint))
+            raise ConfigError(f"{path}: '{key}' is not a setting hbd has{hint}")
         out[action.dest] = _convert(action, value, path, key)
     return out
 
 
 def _convert(action, value, path, key):
     def bad(expected):
-        return ConfigError("{0}: '{1}' should be {2}, not {3!r}".format(path, key, expected, value))
+        return ConfigError(f"{path}: '{key}' should be {expected}, not {value!r}")
 
     if action.nargs == 0:                       # store_true flags
         if not isinstance(value, bool):

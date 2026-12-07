@@ -178,7 +178,7 @@ def transfer_row(transfer, width, style, frame):
         (_human_size(rate) + "/s") if rate else "--",
         _format_clock(transfer.eta) if transfer.eta is not None else "--:--",
         MuncherBar(fraction, style, frame).text(bar_width(width)),
-        "{0}%".format(int(fraction * 100)) if fraction is not None else "--",
+        f"{int(fraction * 100)}%" if fraction is not None else "--",
         width,
     )
 
@@ -188,13 +188,11 @@ def idle_row(width):
 
 
 def totals_row(snap, width):
-    label = "Total {done}/{expected}".format(
-        done=snap.done, expected=snap.expected if snap.expected else "?"
-    )
+    label = f"Total {snap.done}/{snap.expected if snap.expected else '?'}"
     if snap.failed:
-        label += " ({0} failed)".format(snap.failed)
+        label += f" ({snap.failed} failed)"
     if snap.skipped:
-        label += " ({0} skipped)".format(snap.skipped)
+        label += f" ({snap.skipped} skipped)"
     if not snap.walk_done:
         label += " so far"
     fraction = snap.fraction
@@ -205,7 +203,7 @@ def totals_row(snap, width):
         _format_clock(snap.elapsed),
         PlainBar(fraction).text(bar_width(width)) if fraction is not None
         else Text(" " * bar_width(width)),
-        "{0}%".format(int(fraction * 100)) if fraction is not None else "--",
+        f"{int(fraction * 100)}%" if fraction is not None else "--",
         width,
         label_style="bold",
         keep_start=True,
@@ -221,11 +219,11 @@ def status_line(snap, width):
         phase = "Finishing up"
     parts = [Text(phase, style="bold yellow" if snap.stopping else "bold")]
     if waiting:
-        parts.append(Text("{0} waiting to start".format(waiting)))
+        parts.append(Text(f"{waiting} waiting to start"))
     if snap.bundles:
-        parts.append(Text("{0} bundles checked".format(snap.bundles)))
+        parts.append(Text(f"{snap.bundles} bundles checked"))
     if snap.jobs:
-        parts.append(Text("{0} at once".format(snap.jobs)))
+        parts.append(Text(f"{snap.jobs} at once"))
     if snap.bundle:
         parts.append(Text(snap.bundle, style="italic"))
     line = Text(" · ", style="bright_black").join(parts)
@@ -420,7 +418,7 @@ class HbdApp(App):
                 severity="warning", timeout=5,
             )
         else:
-            self.notify("{0} at once".format(now), timeout=2)
+            self.notify(f"{now} at once", timeout=2)
         self.tick()
 
     def action_skip(self):

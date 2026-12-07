@@ -45,7 +45,7 @@ class SelectionMixin:
         for entry in entries:
             if entry.filename is None:
                 passthrough.append(entry)
-            elif self._should_download_file_by_ext_and_log(entry.filename) is True:
+            elif self._should_download_file_by_ext_and_log(entry.filename):
                 candidates.append(entry)
 
         if len(candidates) < 2:
@@ -136,18 +136,13 @@ class SelectionMixin:
                 reason = "taking the largest file"
             if sizes and all(sizes):
                 reason += " ({0})".format(", ".join(
-                    "{0} {1}".format(_file_ext(entry.filename) or entry.filename, _human_size(size))
+                    f"{_file_ext(entry.filename) or entry.filename} {_human_size(size)}"
                     for entry, size in zip(candidates, sizes, strict=True)
                 ))
         else:
-            reason = "preferring {wanted}".format(wanted=wanted)
+            reason = f"preferring {wanted}"
         self._log_skip(
-            "{product_title} [{platform}]: {reason}, skipping {dropped}".format(
-                product_title=product_title,
-                platform=platform,
-                reason=reason,
-                dropped=", ".join(dropped),
-            )
+            f"{product_title} [{platform}]: {reason}, skipping {', '.join(dropped)}"
         )
 
     def _should_download_platform(self, platform):
@@ -170,9 +165,9 @@ class SelectionMixin:
             detail.info(message)
 
     def _should_download_file_by_ext_and_log(self, filename):
-        if self._should_download_file_by_ext(filename) is False:
+        if not self._should_download_file_by_ext(filename):
             self._log_skip(
-                "Skipping the file {filename}".format(filename=filename)
+                f"Skipping the file {filename}"
             )
             return False
         return True

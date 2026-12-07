@@ -33,17 +33,17 @@ def no_network(monkeypatch):
     def guarded_connect(self, address):
         if self.family == getattr(socket, "AF_UNIX", None) or _local(address):
             return connect(self, address)
-        raise NetworkUsed("a test tried to connect to {0}".format(address))
+        raise NetworkUsed(f"a test tried to connect to {address}")
 
     def guarded_connect_ex(self, address):
         if self.family == getattr(socket, "AF_UNIX", None) or _local(address):
             return connect_ex(self, address)
-        raise NetworkUsed("a test tried to connect to {0}".format(address))
+        raise NetworkUsed(f"a test tried to connect to {address}")
 
     def guarded_getaddrinfo(host, *args, **kwargs):
         if host is None or str(host) in LOCAL_HOSTS:
             return getaddrinfo(host, *args, **kwargs)
-        raise NetworkUsed("a test tried to look up {0}".format(host))
+        raise NetworkUsed(f"a test tried to look up {host}")
 
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)

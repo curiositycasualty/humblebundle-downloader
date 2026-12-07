@@ -160,10 +160,10 @@ def apply(library_path, the_plan):
     for source, target, _ in the_plan.moves:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.move(source, target)
-        moves.info("Moved {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
+        moves.info(f"Moved {os.path.abspath(source)} to {os.path.abspath(target)}")
     for path, _ in the_plan.copies:
         os.remove(path)
-        moves.info("Removed {0}, a copy of the file in the right folder".format(os.path.abspath(path)))
+        moves.info(f"Removed {os.path.abspath(path)}, a copy of the file in the right folder")
     removed = 0
     for source, _ in the_plan.merges:
         # Bottom up, so a folder emptied by its children goes too
@@ -174,7 +174,7 @@ def apply(library_path, the_plan):
                 if os.path.exists(ds):
                     os.remove(ds)
                 os.rmdir(root)
-                moves.info("Removed the emptied folder {0}".format(os.path.abspath(root)))
+                moves.info(f"Removed the emptied folder {os.path.abspath(root)}")
                 removed += 1
     _repoint_cache(library_path, the_plan.merges)
     return removed
@@ -216,7 +216,7 @@ def report(the_plan, library_path, dry_run):
         return
     verb = "Would merge" if dry_run else "Merged"
     for source, target in the_plan.merges:
-        logger.info("{verb} {wrong} into {right}".format(verb=verb, wrong=shown(source), right=shown(target)))
+        logger.info(f"{verb} {shown(source)} into {shown(target)}")
     logger.info(
         "{moves} {moved}, {copies} {removed} ({freed}), "
         "{conflicts} left alone because they differ from the file already there".format(
@@ -231,9 +231,9 @@ def report(the_plan, library_path, dry_run):
             os.path.abspath(here), os.path.abspath(there)))
     if dry_run:
         for source, target, _ in the_plan.moves:
-            logger.info("Would move {0} to {1}".format(os.path.abspath(source), os.path.abspath(target)))
+            logger.info(f"Would move {os.path.abspath(source)} to {os.path.abspath(target)}")
         for path, _ in the_plan.copies:
-            logger.info("Would remove {0}, a copy of the file in the right folder".format(os.path.abspath(path)))
+            logger.info(f"Would remove {os.path.abspath(path)}, a copy of the file in the right folder")
         logger.info("Nothing was changed: run again without --dry-run to do it")
     else:
         logger.info("Each file moved or removed is listed in the run log")

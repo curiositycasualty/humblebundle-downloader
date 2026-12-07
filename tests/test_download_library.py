@@ -426,7 +426,7 @@ def test_cache_file_stays_valid_under_concurrent_writes(tmp_path):
     def write_many(offset):
         for i in range(25):
             dl._update_cache_data(
-                "key-{0}-{1}".format(offset, i), {"url_last_modified": "x"}
+                f"key-{offset}-{i}", {"url_last_modified": "x"}
             )
 
     threads = [
@@ -1782,7 +1782,7 @@ def test_the_cache_is_not_rewritten_after_every_file(tmp_path, monkeypatch):
     dl.cache_data = {}
     writes = _counting(dl, monkeypatch)
     for i in range(500):
-        dl._update_cache_data("k:{0}".format(i), {"adopted": True})
+        dl._update_cache_data(f"k:{i}", {"adopted": True})
     # The first goes straight out; the rest wait for the interval
     assert len(writes) == 1
     dl._flush_cache()

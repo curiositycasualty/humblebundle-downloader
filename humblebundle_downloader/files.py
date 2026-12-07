@@ -118,7 +118,7 @@ def _mount_hint(path):
             return "is the drive plugged in and mounted?"
     parent = os.path.dirname(absolute)
     if parent and not os.path.exists(parent):
-        return "{parent} does not exist either".format(parent=parent)
+        return f"{parent} does not exist either"
     return None
 
 
@@ -189,7 +189,7 @@ def _path_conflict(root, folder):
     for part in rel.split(os.sep):
         current = os.path.join(current, part)
         if os.path.lexists(current) and not os.path.isdir(current):
-            return "{0} is a file, not a folder".format(current)
+            return f"{current} is a file, not a folder"
     return None
 
 

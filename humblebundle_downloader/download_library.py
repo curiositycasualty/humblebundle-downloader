@@ -164,7 +164,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         self._checksum_header_done = False
 
         # Tally of everything a real run would fetch, filled in by
-        # _record_pending_download while self.dry_run is True
+        # _record_pending_download on a dry run
         self.pending_downloads = []
         self.unexpanded_asmjs = 0
         self.skipped_orders = []
@@ -246,15 +246,15 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
 
         if os.path.exists(path) and not os.path.isdir(path):
             raise LibraryPathError(
-                "Library path is not a folder: {shown}".format(shown=shown)
+                f"Library path is not a folder: {shown}"
             )
 
         if not os.path.isdir(path):
-            if self.dry_run is True:
+            if self.dry_run:
                 # A dry run writes nothing, so this is worth saying but
                 # not worth stopping for
                 logger.warning(
-                    "Library path does not exist yet: {shown}".format(shown=shown)
+                    f"Library path does not exist yet: {shown}"
                 )
                 return
             try:
@@ -263,22 +263,20 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
                 raise LibraryPathError(
                     self._path_problem(shown, error.strerror or error)
                 ) from error
-            logger.info("Created library folder {shown}".format(shown=shown))
+            logger.info(f"Created library folder {shown}")
             return
 
-        if self.dry_run is not True and not self._can_write(path):
+        if not self.dry_run and not self._can_write(path):
             raise LibraryPathError(
                 self._path_problem(shown, "cannot write to it")
             )
 
     @staticmethod
     def _path_problem(shown, reason):
-        message = "Cannot use library path {shown}: {reason}".format(
-            shown=shown, reason=reason
-        )
+        message = f"Cannot use library path {shown}: {reason}"
         hint = _mount_hint(shown)
         if hint:
-            message += " ({hint})".format(hint=hint)
+            message += f" ({hint})"
         return message
 
     def start(self):
@@ -294,12 +292,12 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
             self._log_runtime(time.monotonic() - began)
 
     def _log_runtime(self, seconds):
-        line = "Took {0}".format(_human_duration(seconds))
+        line = f"Took {_human_duration(seconds)}"
         moved = self._bytes_moved
         if moved:
-            line += ", downloading {0}".format(_human_size(moved))
+            line += f", downloading {_human_size(moved)}"
             if seconds >= 1:
-                line += " at {0}/s on average".format(_human_size(moved / seconds))
+                line += f" at {_human_size(moved / seconds)}/s on average"
         if self._bytes_discarded:
             line += "; {0} that failed a checksum was thrown away and downloaded again".format(
                 _human_size(self._bytes_discarded))
@@ -330,7 +328,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
             # as during traversal, and it has to be caught either way
             try:
                 self._start_workers()
-                if self.dry_run is not True:
+                if not self.dry_run:
                     self._downloads_announced = True
                     self.events.downloads_started(self._gate.limit)
                     self._log_run_settings()
@@ -384,7 +382,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
             try:
                 self._flush_cache()
             except Exception as error:
-                logger.error("Could not save the cache: {0}".format(error))
+                logger.error(f"Could not save the cache: {error}")
             self._restore_interrupt_handler(previous_handler)
 
         self.events.run_ending()
@@ -395,11 +393,9 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         if self._tuner is not None and self._tuner.best:
             rate, limit = self._tuner.best
             logger.info(
-                "Finished at {now} downloads at once. The fastest seen was "
-                "{rate}/s, with {limit}: -j {limit} is a good fixed "
-                "setting for this connection".format(
-                    now=self._gate.limit, rate=_human_size(rate), limit=limit
-                )
+                f"Finished at {self._gate.limit} downloads at once. The fastest seen was "
+                f"{_human_size(rate)}/s, with {limit}: -j {limit} is a good fixed "
+                "setting for this connection"
             )
 
         if self.failed_files:
@@ -409,16 +405,11 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
             )
             for local_file, reason in self.failed_files[:FAILURES_LISTED]:
                 logger.error(
-                    "  {path} ({reason})".format(
-                        path=os.path.relpath(local_file, self.library_path),
-                        reason=reason,
-                    )
+                    f"  {os.path.relpath(local_file, self.library_path)} ({reason})"
                 )
             if len(self.failed_files) > FAILURES_LISTED:
                 logger.error(
-                    "  ...and {more} more".format(
-                        more=len(self.failed_files) - FAILURES_LISTED
-                    )
+                    f"  ...and {len(self.failed_files) - FAILURES_LISTED} more"
                 )
 
         self._report_smaller()
@@ -439,8 +430,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         if self.reorganize and not self.relocated_count:
             logger.info(
                 "Nothing to move: every file on disk is already where "
-                "--by-platform {state} puts it".format(
-                    state="on" if self.by_platform else "off")
+                f"--by-platform {'on' if self.by_platform else 'off'} puts it"
             )
         if self.relocated_count:
             logger.info(
@@ -464,8 +454,8 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
 
         if self._throttled_count:
             logger.warning(
-                "Throttled {times} during this run. Lower --jobs "
-                "if it keeps happening".format(times=plural(self._throttled_count, "time"))
+                f"Throttled {plural(self._throttled_count, 'time')} during this run. Lower --jobs "
+                "if it keeps happening"
             )
 
         if self.skipped_orders:
@@ -529,7 +519,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
         old = self._gate.limit
         self._gate.set_limit(limit)
         if limit != old:
-            logger.info("Now downloading {new} at once, was {old}".format(new=limit, old=old))
+            logger.info(f"Now downloading {limit} at once, was {old}")
             self.events.jobs_changed(limit)
         return limit
 
@@ -661,20 +651,18 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
 
 
     def _start_workers(self):
-        if self.jobs == 1 or self.dry_run is True:
+        if self.jobs == 1 or self.dry_run:
             # Nothing to parallelise: a dry run makes no downloads
             return
 
         if self.auto_jobs:
             logger.info(
-                "Downloading {start} at a time to begin with, finding the "
-                "best number as it goes (up to {most})".format(
-                    start=self._gate.limit, most=self.jobs
-                )
+                f"Downloading {self._gate.limit} at a time to begin with, finding the "
+                f"best number as it goes (up to {self.jobs})"
             )
         else:
             logger.info(
-                "Downloading with {jobs} parallel jobs".format(jobs=self.jobs)
+                f"Downloading with {self.jobs} parallel jobs"
             )
 
         self._no_more_jobs.clear()
@@ -733,11 +721,8 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
             if new != old:
                 self._gate.set_limit(new)
                 logger.info(
-                    "Now downloading {new} at once, was {old}: {reason} "
-                    "({rate}/s in total)".format(
-                        new=new, old=old, reason=reason,
-                        rate=_human_size(rate),
-                    )
+                    f"Now downloading {new} at once, was {old}: {reason} "
+                    f"({_human_size(rate)}/s in total)"
                 )
             self.events.jobs_changed(new)
 
@@ -784,10 +769,8 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
             # A transfer is wedged somewhere uninterruptible. The user
             # asked to stop, so stop
             logger.warning(
-                "{downloads} did not stop within {grace}s, "
-                "quitting anyway".format(
-                    downloads=plural(len(stubborn), "download"), grace=timeout
-                )
+                f"{plural(len(stubborn), 'download')} did not stop within {timeout}s, "
+                "quitting anyway"
             )
             self._hard_exit()
 
@@ -837,7 +820,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
     def _cooldown_until_text(self):
         until = getattr(self, "_cooldown_until", 0) or 0
         left = until - time.time()
-        return "held off by Humble for {0:.0f}s more".format(left) if left > 0 else ""
+        return f"held off by Humble for {left:.0f}s more" if left > 0 else ""
 
     def _announce_downloads_finished(self):
         if self._downloads_announced:
@@ -896,9 +879,7 @@ class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, Cac
                     self._gate.release()
             except Exception as error:
                 logger.exception(
-                    "Failed to download {remote_file}".format(
-                        remote_file=job.get("remote_file")
-                    )
+                    f"Failed to download {job.get('remote_file')}"
                 )
                 self._record_failure(
                     os.path.join(job.get("local_folder", ""), job.get("local_filename", "")),

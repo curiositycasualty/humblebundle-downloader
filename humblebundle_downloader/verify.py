@@ -55,11 +55,11 @@ def load_cache(library_path):
             data = json.load(handle)
     except FileNotFoundError:
         raise NothingToVerify(
-            "There is no .cache.json in {0}, so nothing to check the files "
-            "against. Is that the library?".format(library_path)
+            f"There is no .cache.json in {library_path}, so nothing to check the files "
+            "against. Is that the library?"
         ) from None
     except (OSError, ValueError) as error:
-        raise NothingToVerify("Could not read {0}: {1}".format(path, error)) from error
+        raise NothingToVerify(f"Could not read {path}: {error}") from error
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict)}
 
 
@@ -165,7 +165,7 @@ def write_report(library_path, results, now=None):
     folder. Returns its path, or None when it cannot be written"""
     folder = os.path.join(library_path, LOG_DIR)
     stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
-    path = os.path.join(folder, "verify-{0}.tsv".format(stamp))
+    path = os.path.join(folder, f"verify-{stamp}.tsv")
     try:
         os.makedirs(folder, exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:

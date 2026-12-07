@@ -353,9 +353,9 @@ class HumbleSite:
         if elsewhere:
             detail += "; held but only for other hosts: " + ", ".join(elsewhere)
         return (
-            "Humble says this is not signed in ({detail}). The cookie is "
+            f"Humble says this is not signed in ({detail}). The cookie is "
             "missing, is not the session one, or has expired. Sign in again "
-            "in your browser and pass a fresh one".format(detail=detail)
+            "in your browser and pass a fresh one"
         )
 
     def _call(self, name, path, session=None, data=None, files=None):
@@ -379,21 +379,19 @@ class HumbleSite:
                 self._read_pages = set()
             if attempt == 2:
                 raise SiteError(
-                    "Humble did not recognise its own '{name}' action (http "
-                    "404), even after looking it up again".format(name=name)
+                    f"Humble did not recognise its own '{name}' action (http "
+                    "404), even after looking it up again"
                 )
             logger.info("Humble's site changed mid run, looking it up again")
 
         if response.status_code != 200:
             raise SiteError(
-                "'{name}' failed with http {status}".format(
-                    name=name, status=response.status_code
-                )
+                f"'{name}' failed with http {response.status_code}"
             )
         value = action_result(_body(response))
         if value is None:
             raise SiteError(
-                "'{name}' returned something unreadable".format(name=name)
+                f"'{name}' returned something unreadable"
             )
         return value
 
@@ -420,10 +418,8 @@ class HumbleSite:
 
         if found is None:
             raise SiteError(
-                "Humble's website has no '{name}' action any more, so it "
-                "has changed in a way this version does not understand".format(
-                    name=name
-                )
+                f"Humble's website has no '{name}' action any more, so it "
+                "has changed in a way this version does not understand"
             )
         return found
 
@@ -435,14 +431,12 @@ class HumbleSite:
             try:
                 script = self.session.get(self._url(chunk), timeout=SITE_TIMEOUT).text
             except Exception:
-                detail.info("Could not read {chunk}".format(chunk=chunk))
+                detail.info(f"Could not read {chunk}")
                 continue
             for action_id, name in ACTION_RE.findall(script):
                 found.setdefault(name, action_id)
         detail.info(
-            "Found {count} server actions on {path}".format(
-                count=len(found), path=path
-            )
+            f"Found {len(found)} server actions on {path}"
         )
         return found
 
@@ -477,9 +471,7 @@ class HumbleSite:
             if value.get("error") == "not_authenticated":
                 raise NotSignedIn(self._not_signed_in_message())
             raise SiteError(
-                "Humble would not list the library ({error})".format(
-                    error=value.get("error") or "no reason given"
-                )
+                f"Humble would not list the library ({value.get('error') or 'no reason given'})"
             )
         if not isinstance(value, dict) or not isinstance(value.get("results"), list):
             raise SiteError("The library listing came back without results")
@@ -520,9 +512,7 @@ class HumbleSite:
         response = self._get(path, session=session, headers={"RSC": "1"})
         if response.status_code != 200:
             raise SiteError(
-                "{path} answered http {status}".format(
-                    path=path, status=response.status_code
-                )
+                f"{path} answered http {response.status_code}"
             )
         return entitlement_files(parse_rsc(_body(response)))
 
@@ -557,7 +547,7 @@ class HumbleSite:
                 )
                 items.append((machine, title, machine, files))
 
-        logger.info("The vault has {0}".format(plural(len(items), "item")))
+        logger.info(f"The vault has {plural(len(items), 'item')}")
         order = legacy_order(VAULT_ORDER, VAULT_TITLE, items)
         for sub in order["subproducts"]:
             for download in sub["downloads"]:
@@ -577,9 +567,7 @@ class HumbleSite:
         entries = self.library()
         downloadable = [e for e in entries if e.get("type") == DOWNLOADABLE]
         logger.info(
-            "Library has {total} entries, {count} of them downloadable".format(
-                total=len(entries), count=len(downloadable)
-            )
+            f"Library has {len(entries)} entries, {len(downloadable)} of them downloadable"
         )
         bundles = {}
         for entry in downloadable:
@@ -590,9 +578,7 @@ class HumbleSite:
             unknown = wanted - set(bundles)
             for key in sorted(unknown):
                 logger.warning(
-                    "No downloadable bundle with id {key} in the library".format(
-                        key=key
-                    )
+                    f"No downloadable bundle with id {key} in the library"
                 )
             bundles = {k: v for k, v in bundles.items() if k in wanted}
 
@@ -601,8 +587,8 @@ class HumbleSite:
 
         if self.empty_entries:
             logger.info(
-                "{count} library entries have no files to download (notices, "
-                "coupons and the like)".format(count=len(self.empty_entries))
+                f"{len(self.empty_entries)} library entries have no files to download (notices, "
+                "coupons and the like)"
             )
 
     def _read_ahead(self, bundles):
@@ -652,8 +638,7 @@ class HumbleSite:
                 raise
             except Exception as error:
                 detail.info(
-                    "Bundle page {bundle_id} unusable ({error}), reading "
-                    "its items one by one".format(bundle_id=bundle_id, error=error)
+                    f"Bundle page {bundle_id} unusable ({error}), reading its items one by one"
                 )
 
         missing = [e for e in members if not (files.get(e["id"]) or {}).get("downloads")]
@@ -679,9 +664,7 @@ class HumbleSite:
                 raise
             except Exception as error:
                 logger.warning(
-                    "Could not read {title}: {error}".format(
-                        title=entry.get("title"), error=error
-                    )
+                    f"Could not read {entry.get('title')}: {error}"
                 )
                 return None
 
@@ -745,9 +728,7 @@ class HumbleSite:
             if code is None and value.get("error") == "not_authenticated":
                 raise NotSignedIn(self._not_signed_in_message())
             raise SiteError(
-                "Humble would not sign a download url ({code})".format(
-                    code=code or "no reason given"
-                )
+                f"Humble would not sign a download url ({code or 'no reason given'})"
             )
         data = value.get("data") or {}
         urls = {}
@@ -818,8 +799,7 @@ class UrlSigner:
                 url = matches[0]
         if url is None:
             raise SiteError(
-                "Humble signed {urls} for this item, but none for "
-                "{filename}".format(urls=plural(len(urls), "url"), filename=filename)
+                f"Humble signed {plural(len(urls), 'url')} for this item, but none for {filename}"
             )
         return url
 
@@ -852,8 +832,6 @@ class SignedUrl:
         )
 
     def __str__(self):
-        return "{filename} (url signed when downloaded)".format(
-            filename=self.filename
-        )
+        return f"{self.filename} (url signed when downloaded)"
 
     __repr__ = __str__
