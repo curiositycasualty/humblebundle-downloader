@@ -68,12 +68,13 @@ def rsc(*rows):
     lines.append('2:I["/_next/static/chunks/abc.js",[],"default"]')
     lines.append("3:HL[\"/_next/static/css/x.css\",\"style\"]")
     for number, row in enumerate(rows, start=4):
-        lines.append("{:x}:{}".format(number, json.dumps(row)))
+        # Raw UTF-8, as Humble sends it, not \u escapes
+        lines.append("{:x}:{}".format(number, json.dumps(row, ensure_ascii=False)))
     return "\n".join(lines) + "\n"
 
 
 def action_response(value):
-    return '0:{"a":"$@1","q":"","i":false,"b":"build"}\n1:' + json.dumps(value) + "\n"
+    return '0:{"a":"$@1","q":"","i":false,"b":"build"}\n1:' + json.dumps(value, ensure_ascii=False) + "\n"
 
 
 def bundle_page(bundle_id, bundle_title, *ents):
@@ -193,8 +194,13 @@ def test_legacy_order_copes_with_a_struct_without_url():
 # talking to the site
 ###
 class Response:
+    """As requests gives one: the bytes in content, and text decoded as
+    requests would for text/x-component with no charset, which is
+    Latin-1, getting anything outside ASCII wrong"""
+
     def __init__(self, text="", status_code=200, url="https://www.humblebundle.com/x"):
-        self.text = text
+        self.content = text.encode("utf-8")
+        self.text = self.content.decode("latin-1")
         self.status_code = status_code
         self.url = url
 
@@ -847,3 +853,27 @@ def test_the_same_bare_name_in_two_folders_is_not_guessed():
     with pytest.raises(SiteError):
         signer.url_for("e", "other", "book.epub")
     assert signer.url_for("e", "other", "a/book.epub") == "https://x/a"
+
+
+
+###
+# Titles outside ASCII, which Humble sends as raw UTF-8
+###
+def test_titles_outside_ascii_come_through_intact():
+    title = "Out There: Ω Edition — Pokémon 東方"
+    entries = [entry("e1", "b1", title, "Bündle")]
+    pages = {"/home/library/b1": bundle_page("b1", "Bündle", entitlement(
+        "e1", title, download("k1", "windows", struct("game.zip"))))}
+    site = HumbleSite(FakeSite(entries, pages))
+    (bundle_id, order), = list(site.orders())
+    assert order["product"]["human_name"] == "Bündle"
+    assert order["subproducts"][0]["human_name"] == title
+
+
+def test_a_text_row_outside_ascii_does_not_swallow_the_rows_after_it():
+    text = "Ω and é and 東"
+    body = ("0:{}\n5:T" + format(len(text.encode("utf-8")), "x") + "," + text
+            + '6:{"after":"Ω"}\n').encode("utf-8")
+    assert parse_rsc(body)["6"] == {"after": "Ω"}
+    # Read as requests reads it, the lengths no longer add up
+    assert parse_rsc(body.decode("latin-1")).get("6") != {"after": "Ω"}

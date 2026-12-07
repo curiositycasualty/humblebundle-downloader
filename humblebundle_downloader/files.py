@@ -2,6 +2,7 @@
 
 import json
 import os
+import unicodedata
 
 
 # Below this fraction of the size it replaces, or of the size Humble
@@ -137,6 +138,53 @@ def _clean_name(dirty_str):
             clean.append(c)
 
     return "".join(clean).strip().rstrip(".")
+
+
+def _on_disk(root, path):
+    """`path`, with each folder under `root` spelled as it is on disk.
+
+    The same name can be written in more than one way in Unicode: "Î"
+    as one character, or as I plus a combining accent. macOS and some
+    network drives store one form whatever form they were given, and
+    afterwards may only find the folder by that form. Asked for the
+    other, they say it is not there, yet refuse to create it because it
+    is. So a folder missing by its exact name is looked for among its
+    siblings by what its name means, and the one there is used
+    """
+    rel = os.path.relpath(path, root)
+    if rel.startswith(".."):
+        return path
+    current = root
+    parts = [] if rel == "." else rel.split(os.sep)
+    for index, part in enumerate(parts):
+        candidate = os.path.join(current, part)
+        if not os.path.lexists(candidate):
+            wanted = unicodedata.normalize("NFC", part)
+            try:
+                siblings = os.listdir(current)
+            except OSError:
+                return os.path.join(current, *parts[index:])
+            same = [s for s in siblings if unicodedata.normalize("NFC", s) == wanted]
+            if len(same) == 1:
+                candidate = os.path.join(current, same[0])
+            else:
+                return os.path.join(current, *parts[index:])
+        current = candidate
+    return current
+
+
+def _path_conflict(root, folder):
+    """Why `folder` cannot be made: the first part of it under `root`
+    that is a file rather than a folder, or None"""
+    rel = os.path.relpath(folder, root)
+    if rel.startswith("..") or rel == ".":
+        return None
+    current = root
+    for part in rel.split(os.sep):
+        current = os.path.join(current, part)
+        if os.path.lexists(current) and not os.path.isdir(current):
+            return "{0} is a file, not a folder".format(current)
+    return None
 
 
 def _file_ext(filename):

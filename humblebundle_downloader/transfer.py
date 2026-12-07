@@ -9,6 +9,8 @@ import time
 
 from .errors import ChecksumMismatch, Interrupted, RepeatedMismatch, RunStopped, Skipped
 from .files import (
+    _on_disk,
+    _path_conflict,
     _coerce_size,
     _digest_of,
     _feed_hash_from_file,
@@ -22,6 +24,7 @@ from .files import (
 from .formatting import _human_size
 from .humble_site import NotSignedIn, SignedUrl
 from .web import (
+    CHUNK_SIZE,
     DOWNLOAD_TIMEOUT,
     THROTTLE_STATUSES,
     _content_range_total,
@@ -114,10 +117,14 @@ class TransferMixin:
     def _folder_unusable(self, local_file, error):
         """Could not make somewhere to put a file"""
         self._note_skip()
+        folder = os.path.dirname(os.path.abspath(local_file))
+        culprit = _path_conflict(os.path.abspath(self.library_path), folder)
         logger.error(
-            "Cannot create a folder for {name}: {reason}".format(
+            "Cannot create the folder {folder} for {name}: {reason}{culprit}".format(
+                folder=folder,
                 name=os.path.basename(local_file),
                 reason=error.strerror or error,
+                culprit=" ({0})".format(culprit) if culprit else "",
             )
         )
 
@@ -365,7 +372,10 @@ class TransferMixin:
             self._library_vanished()
             return False
 
-        # Create directory to save the file to, which might not exist if there's a subdirectory included
+        # Create directory to save the file to, which might not exist if
+        # there's a subdirectory included. A folder already there under
+        # another Unicode spelling of its name is used as it is
+        local_file = _on_disk(self.library_path, local_file)
         try:
             os.makedirs(os.path.dirname(local_file), exist_ok=True)  # noqa: E701
         except OSError as error:
@@ -888,8 +898,17 @@ class TransferMixin:
         """
         written = already
         flow = self.watch.flows.get(label) if label is not None else None
+        clock = time.perf_counter
         with open(part_file, "ab" if append else "wb") as outfile:
-            for data in response.iter_content(chunk_size=4096):
+            chunks = response.iter_content(chunk_size=CHUNK_SIZE)
+            while True:
+                # Timed apart, so the log can say whether the network or
+                # the drive is what a download is waiting on
+                asked = clock()
+                data = next(chunks, None)
+                if data is None:
+                    break
+                got = clock()
                 if self._paused.is_set():
                     self._wait_while_paused(label)
                 if self._stop.is_set():
@@ -900,12 +919,15 @@ class TransferMixin:
                     raise Skipped()
                 written += len(data)
                 outfile.write(data)
+                wrote = clock()
                 self._count_bytes(len(data))
                 if hasher is not None:
                     hasher.update(data)
                 if label is not None:
                     self.events.file_progress(label, written)
                 if flow is not None:
+                    flow.network += got - asked
+                    flow.disk += wrote - got
                     self.watch.data(flow, written)
 
         if total is not None and written < total:

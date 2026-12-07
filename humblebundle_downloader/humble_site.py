@@ -127,6 +127,21 @@ def parse_rsc(text):
     return rows
 
 
+def _body(response):
+    """A response's bytes, for parse_rsc to decode as the UTF-8 they are.
+
+    Not response.text: Humble labels these text/x-component with no
+    charset, and for text with none requests assumes Latin-1. Every
+    title with a character outside ASCII came out garbled that way
+    ("Ω" as "Î©"), and the garbled text's lengths no longer matched the
+    byte counts text rows give
+    """
+    content = getattr(response, "content", None)
+    if isinstance(content, bytes):
+        return content
+    return response.text
+
+
 def action_result(text):
     """What a server action returned.
 
@@ -371,7 +386,7 @@ class HumbleSite:
                     name=name, status=response.status_code
                 )
             )
-        value = action_result(response.text)
+        value = action_result(_body(response))
         if value is None:
             raise SiteError(
                 "'{name}' returned something unreadable".format(name=name)
@@ -505,7 +520,7 @@ class HumbleSite:
                     path=path, status=response.status_code
                 )
             )
-        return entitlement_files(parse_rsc(response.text))
+        return entitlement_files(parse_rsc(_body(response)))
 
     def vault(self):
         """The subscriber vault, as one order. It replaced the Trove.
@@ -521,7 +536,7 @@ class HumbleSite:
             if item.get("collection") == "subscriber-vault" and item.get("id"):
                 found.setdefault(item["id"], item)
 
-        for row in parse_rsc(response.text).values():
+        for row in parse_rsc(_body(response)).values():
             _walk(row, visit)
 
         items = []

@@ -698,6 +698,8 @@ class StopAfter:
 
 
 def stopped_part_way(tmp_path, monkeypatch, chunks=4, body=BIG):
+    # Stopped after a count of 4 KiB chunks, smaller than real ones
+    monkeypatch.setattr("humblebundle_downloader.transfer.CHUNK_SIZE", 4096)
     fake = FakeHumble(*one_big_file(body), bodies={"big.zip": body})
     stopper = StopAfter(fake, chunks)
     monkeypatch.setattr(CdnResponse, "iter_content", stopper.patch)

@@ -60,6 +60,18 @@ The interface is new, and the engine underneath no longer draws anything itself.
   transferring, stalls with no data and finishing (including any wait on the cache); every
   reconnection, with why and what the server answered; slow cache saves; throughput once a minute;
   and when the computer was asleep, which is also shown on screen
+- Titles outside ASCII are read as the UTF-8 Humble sends. Humble's pages carry no charset, so
+  `requests` decoded them as Latin-1 and every such title came out garbled ("Ω" as "Î©",
+  "Türkiye" as "TÃrkiye"), putting its files in a second, wrongly named folder and downloading
+  them again. It also put the byte counts of text rows out, which could lose the rows after one
+- A folder already on disk under another Unicode spelling of its name (macOS and some network
+  drives store names decomposed, then may not find them by the composed form) is used as it is,
+  rather than failing with "Cannot create a folder: File exists" on every run
+- Errors about folders and files on disk give the full path, and say which part of it is in the
+  way when a file sits where a folder should be
+- Downloads read 64 KiB at a time rather than 4 KiB, which costs a fraction of the Python per byte,
+  and the log file splits each download's time between waiting on the network and writing to the
+  drive, per file and once a minute, so a speed ceiling shows which of the two it is
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

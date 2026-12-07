@@ -224,3 +224,44 @@ def test_a_pause_is_not_a_stall(watcher, clocks, heard):
     clocks.pass_time(10)
     watcher.look(mono, wall)
     assert flow.stalls == 0 and not [line for line in lines(heard) if "no data" in line]
+
+
+def test_time_is_split_between_the_network_and_the_drive(watcher, clocks, heard):
+    a = watcher.begin("a.pdf")
+    watcher._last_report = clocks.mono
+    mono, wall = clocks.mono, clocks.wall
+    clocks.pass_time(60)
+    a.network, a.disk = 45.0, 15.0
+    watcher.data(a, 60 * 1024 * 1024)
+    watcher.look(mono, wall)
+    assert lines(heard)[-1].endswith(
+        "of the downloads' time, 75% went waiting on the network and 25% writing to the drive")
+    watcher.finished(watcher.end("a.pdf"), 1, 0.1, 0.0)
+    assert "(45.0s waiting on the network, 15.0s writing to the drive)" in lines(heard)[-1]
+
+
+def test_downloads_read_64_kib_at_a_time_and_say_where_the_time_went(tmp_path, heard):
+    from humblebundle_downloader.web import CHUNK_SIZE
+
+    sizes = []
+    fake = TimedHumble(*two_bundles())
+    original = fake.get
+
+    def get(url, headers=None, stream=False, **kwargs):
+        response = original(url, headers=headers, stream=stream, **kwargs)
+        if url.startswith("https://cdn.example/"):
+            whole = response.iter_content
+
+            def noted(chunk_size=4096):
+                sizes.append(chunk_size)
+                return whole(chunk_size)
+
+            response.iter_content = noted
+        return response
+
+    fake.get = get
+    library(tmp_path, fake, jobs=2).start()
+    assert CHUNK_SIZE == 64 * 1024 and set(sizes) == {CHUNK_SIZE}
+    finished = [line for line in lines(heard) if " downloaded, " in line]
+    assert finished and all("waiting on the network" in line and "writing to the drive" in line
+                            for line in finished)

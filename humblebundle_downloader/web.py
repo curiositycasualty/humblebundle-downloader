@@ -13,6 +13,10 @@ from .files import _coerce_size
 # be hours, holding its slot all the while. With it, a quiet minute
 # ends the connection and the download picks up where it was
 DOWNLOAD_TIMEOUT = (30, 60)
+# Bytes read from a download at a time. Every read costs some Python on
+# top of the data, so 4 KiB, as it was, spent several times what 64 KiB
+# does on that, which shows once many downloads run at once
+CHUNK_SIZE = 64 * 1024
 
 
 # Retried at the transport layer. 429 is deliberately absent: it is

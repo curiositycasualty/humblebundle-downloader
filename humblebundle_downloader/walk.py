@@ -8,7 +8,7 @@ import time
 
 import parsel
 
-from .files import _clean_name, _coerce_size
+from .files import _clean_name, _coerce_size, _on_disk
 from .formatting import _human_size
 from .humble_site import SignedUrl
 from .models import ASMJS, EXTERNAL, FILE, Order
@@ -118,9 +118,11 @@ class WalkMixin:
                 )
                 continue
 
-            product_folder = os.path.join(
+            # As spelled on disk, when it is there under another
+            # Unicode form of its name
+            product_folder = _on_disk(self.library_path, os.path.join(
                 self.library_path, bundle_title, product_title
-            )
+            ))
             if self.dry_run is False:
                 try:
                     os.makedirs(product_folder)
@@ -277,8 +279,9 @@ class WalkMixin:
                         local_html.write(line)
             except Exception:
                 logger.exception(
-                    "Failed to create local version of {name}".format(
-                        name=asmjs_html_filename
+                    "Failed to create the local version of {name} at {path}".format(
+                        name=asmjs_html_filename,
+                        path=os.path.abspath(os.path.join(local_folder, asmjs_local_html_filename)),
                     )
                 )
 

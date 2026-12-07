@@ -1679,7 +1679,8 @@ def test_a_finished_file_reports_its_average_speed(tmp_path, caplog, jobs):
     ), lines[0]
 
 
-def test_a_stopped_file_says_how_far_it_got_and_how_fast(tmp_path, caplog):
+def test_a_stopped_file_says_how_far_it_got_and_how_fast(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("humblebundle_downloader.transfer.CHUNK_SIZE", 4096)
     caplog.set_level(logging.INFO)
     dl = DownloadLibrary(str(tmp_path), jobs=4)
     dl.cache_file = str(tmp_path / ".cache.json")
@@ -1700,7 +1701,8 @@ def test_a_stopped_file_says_how_far_it_got_and_how_fast(tmp_path, caplog):
     assert dl.cache_data == {}
 
 
-def test_a_stopped_file_of_unknown_size_still_reports(tmp_path, caplog):
+def test_a_stopped_file_of_unknown_size_still_reports(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("humblebundle_downloader.transfer.CHUNK_SIZE", 4096)
     caplog.set_level(logging.INFO)
     dl = DownloadLibrary(str(tmp_path), jobs=2)
     dl.cache_file = str(tmp_path / ".cache.json")

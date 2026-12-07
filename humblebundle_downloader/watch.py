@@ -65,6 +65,9 @@ class Flow:
     stalls: int = 0
     stalled: float = 0.0
     resets: int = 0
+    # Seconds spent waiting for the network, and writing to the drive
+    network: float = 0.0
+    disk: float = 0.0
     samples: list = field(default_factory=list)
 
 
@@ -89,6 +92,7 @@ class Watch:
         self.reset_count = 0
         self._last_report = None
         self._report_bytes = {}
+        self._report_waits = {}
         # Paused by hand: quiet then is not a stall
         self.paused = False
 
@@ -159,6 +163,9 @@ class Watch:
             "connected in {0}".format(_seconds(flow.connect)),
             "transfer {0}".format(_seconds(transfer)),
         ]
+        if flow.network or flow.disk:
+            parts[-1] += " ({0} waiting on the network, {1} writing to the drive)".format(
+                _seconds(flow.network), _seconds(flow.disk))
         if flow.stalls:
             parts[-1] += " ({0} stall{1}, {2} with no data)".format(
                 flow.stalls, "" if flow.stalls == 1 else "s", _seconds(flow.stalled))
@@ -244,22 +251,31 @@ class Watch:
             self._report_bytes = {}
             return
         rates = []
+        network = disk = 0.0
         for flow in flows:
             before = self._report_bytes.get(flow.name, flow.since_bytes)
             rates.append(((flow.bytes - before) / elapsed, flow))
+            net_before, disk_before = self._report_waits.get(flow.name, (0.0, 0.0))
+            network += flow.network - net_before
+            disk += flow.disk - disk_before
         self._report_bytes = {flow.name: flow.bytes for flow in flows}
+        self._report_waits = {flow.name: (flow.network, flow.disk) for flow in flows}
         total = sum(max(0, rate) for rate, _ in rates)
         rates.sort(key=lambda item: item[0])
         stalled = sum(1 for _, flow in rates if flow.stalled_since is not None)
         slowest_rate, slowest = rates[0]
         fastest_rate, fastest = rates[-1]
+        busy = network + disk
         timing.info(
             "In the last {secs}: {n} in flight at {total}/s in all{stalled}; slowest "
-            "{slow} at {slow_rate}/s, fastest {fast} at {fast_rate}/s".format(
+            "{slow} at {slow_rate}/s, fastest {fast} at {fast_rate}/s{split}".format(
                 secs=_seconds(elapsed), n=len(flows), total=_human_size(total),
                 stalled=", {0} stalled".format(stalled) if stalled else "",
                 slow=slowest.name, slow_rate=_human_size(max(0, slowest_rate)),
-                fast=fastest.name, fast_rate=_human_size(max(0, fastest_rate))))
+                fast=fastest.name, fast_rate=_human_size(max(0, fastest_rate)),
+                split="; of the downloads' time, {0:.0f}% went waiting on the network "
+                      "and {1:.0f}% writing to the drive".format(
+                          100 * network / busy, 100 * disk / busy) if busy > 0 else ""))
 
     def summary(self):
         if not (self.sleeps or self.stall_count or self.reset_count):

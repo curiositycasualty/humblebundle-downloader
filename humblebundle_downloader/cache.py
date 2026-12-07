@@ -199,7 +199,7 @@ class CacheMixin:
         logger.warning(
             "--reset-cache: starting from an empty cache. The old one is kept "
             "as {0}; files already on disk at the right size are recorded "
-            "again rather than downloaded".format(os.path.basename(aside))
+            "again rather than downloaded".format(os.path.abspath(aside))
         )
         return {}
 
@@ -301,7 +301,7 @@ class CacheMixin:
         try:
             os.replace(cache_file, spoiled)
             kept = " Kept as {spoiled}.".format(
-                spoiled=os.path.basename(spoiled)
+                spoiled=os.path.abspath(spoiled)
             )
         except OSError:
             kept = ""
@@ -309,6 +309,6 @@ class CacheMixin:
         logger.warning(
             "Could not read {name}: {reason}.{kept} Starting a new one, so "
             "files already downloaded will be fetched again".format(
-                name=os.path.basename(cache_file), reason=reason, kept=kept
+                name=os.path.abspath(cache_file), reason=reason, kept=kept
             )
         )
