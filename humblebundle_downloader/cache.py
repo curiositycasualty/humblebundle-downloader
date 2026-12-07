@@ -11,13 +11,12 @@ from .errors import LibraryPathError
 from .files import _coerce_size, _file_size, _much_smaller, _remove_quietly, _resume_note
 from .formatting import _human_size
 from .watch import timing
+from .logs import to_log_file
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
-# Detail for the run log file only (see watch.py): what happened to
-# which file, too much for the screen
-detail = logging.getLogger("humblebundle_downloader.timing.detail")
+detail = to_log_file("detail")
 
 
 # Longest the cache goes unwritten while files are being recorded
@@ -278,7 +277,7 @@ class CacheMixin:
                 stamp, "%a, %d %b %Y %H:%M:%S %Z"
             ).strftime("%Y-%m-%d")
         except ValueError:
-            logger.debug(
+            detail.info(
                 "Cache holds an unparseable date: {stamp!r}".format(stamp=stamp)
             )
             return None

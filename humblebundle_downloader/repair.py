@@ -29,10 +29,11 @@ from dataclasses import dataclass, field
 from .platform_folders import FOLDERS
 from .files import _clean_name
 from .formatting import _human_size
+from .logs import to_log_file
 
 logger = logging.getLogger("humblebundle_downloader.download_library")
-# Every file moved or removed, in full: for the run log file
-moves = logging.getLogger("humblebundle_downloader.timing.moves")
+# Each file moved or removed, in full
+moves = to_log_file("moves")
 
 # Parts of a library that are hbd's own, and never merged or moved
 _SKIP = (".part", ".part.json")

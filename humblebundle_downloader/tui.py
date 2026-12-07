@@ -29,7 +29,7 @@ from .formatting import _fit, _format_clock, _human_size
 from .progress_styles import DEFAULT_PROGRESS_STYLE
 from .rich_bars import MuncherBar, PlainBar
 from .logs import RedactingFilter
-from .watch import FileOnly
+from .logs import FileOnly
 from .run_state import RunState
 
 # Redraws a second. Enough for the animations to move, little enough

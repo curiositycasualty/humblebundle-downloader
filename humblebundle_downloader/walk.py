@@ -13,15 +13,14 @@ from .files import _clean_name, _coerce_size, _on_disk, _remove_quietly
 from .formatting import _human_size
 from .humble_site import SignedUrl
 from .models import ASMJS, EXTERNAL, FILE, Order
+from .logs import to_log_file
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
-# Detail for the run log file only (see watch.py): what happened to
-# which file, too much for the screen
-detail = logging.getLogger("humblebundle_downloader.timing.detail")
-# Every file moved, in full: for the run log file, not the screen
-moves = logging.getLogger("humblebundle_downloader.timing.moves")
+detail = to_log_file("detail")
+# Each file moved or removed, in full
+moves = to_log_file("moves")
 
 
 def _unique_keys(keys):

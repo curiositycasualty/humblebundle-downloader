@@ -32,10 +32,10 @@ import datetime
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from .logs import to_log_file
+
 logger = logging.getLogger(__name__)
-# Detail for the run log file only (see watch.py): what happened to
-# which file, too much for the screen
-detail = logging.getLogger("humblebundle_downloader.timing.detail")
+detail = to_log_file("detail")
 
 BASE_URL = "https://www.humblebundle.com"
 LIBRARY_PATH = "/home/library"
@@ -434,11 +434,11 @@ class HumbleSite:
             try:
                 script = self.session.get(self._url(chunk), timeout=SITE_TIMEOUT).text
             except Exception:
-                logger.debug("Could not read {chunk}".format(chunk=chunk))
+                detail.info("Could not read {chunk}".format(chunk=chunk))
                 continue
             for action_id, name in ACTION_RE.findall(script):
                 found.setdefault(name, action_id)
-        logger.debug(
+        detail.info(
             "Found {count} server actions on {path}".format(
                 count=len(found), path=path
             )

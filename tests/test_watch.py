@@ -101,7 +101,9 @@ def test_a_files_time_is_accounted_for_in_one_line(watcher, clocks, heard):
 
 
 def test_the_terminal_never_sees_timing_lines():
-    keep = watch.FileOnly()
+    from humblebundle_downloader.logs import FileOnly
+
+    keep = FileOnly()
 
     def make(name):
         return logging.LogRecord(name, logging.INFO, __file__, 1, "x", None, None)

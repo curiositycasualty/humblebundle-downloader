@@ -9,12 +9,10 @@ from .progress_styles import PROGRESS_STYLES, DEFAULT_PROGRESS_STYLE
 
 logger = logging.getLogger(__name__)
 
-LOG_LEVEL = os.environ.get("HBD_LOGLEVEL", "INFO").upper()
-logging.basicConfig(
-    level=LOG_LEVEL,
-    format="%(message)s",
-)
-# Ignore unwanted logs from the requests lib when debuging
+# Everything hbd says is shown, or kept in the log file only (see
+# logs.py): there is no level to set
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+# Other libraries' chatter is not hbd's to show
 logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
 
 
@@ -520,7 +518,7 @@ def start_run_log(cli_args):
     """Keep this run's whole log in the library, and redact urls in
     every line logged anywhere. Returns what finish_run_log needs"""
     from .logs import RedactingFilter, open_run_log
-    from .watch import FileOnly
+    from .logs import FileOnly
 
     root = logging.getLogger()
     for handler in root.handlers:
@@ -528,14 +526,14 @@ def start_run_log(cli_args):
         if getattr(handler, "stream", None) in (sys.stderr, sys.stdout):
             # Timing details are for the log file; the terminal has enough
             handler.addFilter(FileOnly())
-    if cli_args.no_log_file or cli_args.dry_run:
+    if cli_args.no_log_file:
         return None
     if not os.path.isdir(cli_args.library_path):
         # Not created here: hbd takes care not to make a library on a
         # drive that is not mounted, and this must not get round that.
         # The run creates it, and the next run logs
         return None
-    handler, path = open_run_log(cli_args.library_path)
+    handler, path = open_run_log(cli_args.library_path, dry_run=cli_args.dry_run)
     if handler is None:
         logger.warning("Not keeping a log of this run: {0}".format(path))
         return None

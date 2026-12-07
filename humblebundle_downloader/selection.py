@@ -6,13 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 from .files import _coerce_size, _file_ext
 from .formatting import _human_size
 from .humble_site import SignedUrl
+from .logs import to_log_file
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
-# Detail for the run log file only (see watch.py): what happened to
-# which file, too much for the screen
-detail = logging.getLogger("humblebundle_downloader.timing.detail")
+detail = to_log_file("detail")
 
 
 # --prefer-format keyword: the biggest file, whatever its format

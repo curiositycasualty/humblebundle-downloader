@@ -1716,7 +1716,7 @@ def test_reorganize_says_what_it_left_and_not_that_nothing_downloaded(tmp_path, 
 def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, caplog):
     import logging
 
-    from humblebundle_downloader.watch import FileOnly
+    from humblebundle_downloader.logs import FileOnly
 
     library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
     lib = (tmp_path / "lib").resolve()
@@ -1744,7 +1744,7 @@ def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, ca
 # What happens to which file reaches the run log, if not the screen
 ###
 def file_only_lines(caplog):
-    from humblebundle_downloader.watch import FileOnly
+    from humblebundle_downloader.logs import FileOnly
 
     return [r.getMessage() for r in caplog.records if not FileOnly().filter(r)]
 

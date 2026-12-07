@@ -113,8 +113,9 @@ def test_the_command_reads_titles_from_humble_and_fixes(lib, monkeypatch, caplog
         cli_module.cli()
     assert (lib / TURKIYE / "Book C" / "c.pdf").exists()
     assert "Merged " + GARBLED_TURKIYE in caplog.text
+    assert len(list((lib / ".hbd-logs").glob("dry-run-*.log"))) == 1
     logs = list((lib / ".hbd-logs").glob("hbd-*.log"))
-    assert len(logs) == 1, "a dry run keeps no log, the real one does"
+    assert len(logs) == 1
     assert "Moved " + str(lib / GARBLED_TURKIYE / "Book C" / "c.pdf") in logs[0].read_text()
 
 

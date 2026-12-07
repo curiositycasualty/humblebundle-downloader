@@ -212,10 +212,15 @@ When the run ends the screen is handed back, and the warnings, errors and the su
 in the ordinary terminal so they stay in your scrollback. Anything meant for stdout, like
 `--print-urls` and `--print-checksums`, is printed then too.
 
-Each run's whole log is also kept in the library, in `.hbd-logs/`, with times and levels: every
-file as it finished, everything skipped and why, every warning. The newest 20 are kept, and the
-run ends by saying where its log is. Dry runs keep none, so they never push out a real run's log,
-and `--no-log-file` turns it off. The log file also says where the run's time went, in lines the screen never shows: how long each
+Each run's whole log is also kept in the library, in `.hbd-logs/`, with times, and warnings and
+errors marked: every file as it finished, everything skipped and why, every warning. The newest 20
+are kept, and the run ends by saying where its log is. A dry run's log is named
+`dry-run-<date>.log` and the newest 20 of those are kept apart, so dry runs never push out a real
+run's log. `--no-log-file` turns it off.
+
+There are no log levels to set: everything hbd says is either shown and kept in the log file, or,
+when there would be too much of it for the screen (each file moved, timings, why a partial download
+was removed), kept in the log file only. The log file also says where the run's time went, in lines the screen never shows: how long each
 file waited for a free slot, took to connect, spent transferring (split between waiting on the network and
 writing to the drive, and how much of it with no data arriving at all) and took to finish; each time a download went quiet for 30 seconds and when it got going
 again; each reconnection, why the connection before it broke and what the server answered; any
@@ -539,9 +544,8 @@ checksums, resuming and the cache all apply.
   This way running the download command again pointing to the same directory will only download new or updated files.
 - Use `--help` with all `hbd` commands to see available options
 - Every file a filter passes over is logged, which is useful for working out why something did not
-  arrive and a wall of noise on a run that filters most of a library out. `--hide-skipped` turns
-  those lines off; they drop to debug rather than disappearing, so `HBD_LOGLEVEL=DEBUG` still shows
-  them. Orders that could not be read are reported either way, since that is a problem rather than
+  arrive and a wall of noise on a run that filters most of a library out. `--hide-skipped` keeps
+  those lines off the screen; they are still in the run log. Orders that could not be read are reported either way, since that is a problem rather than
   a choice you made
 - `--platform` takes the names the site uses for each download: `ebook`, `audio`, `video`,
   `comedy`, `image`, `windows`, `mac`, `linux`, `android`, `ios`, `asmjs`, `unitywasm` and `other`.

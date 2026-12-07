@@ -14,6 +14,26 @@ import logging
 import os
 import re
 
+# Every line goes to the run log file. Most also go to the screen; those
+# under this logger go to the log file only: detail there is too much of
+# for the screen (each file moved, timing, why a part file went). That
+# is the one distinction: there are no levels to choose between
+LOG_FILE_ONLY = "humblebundle_downloader.log_file_only"
+
+
+def to_log_file(topic):
+    """A logger whose lines go to the run log file only"""
+    return logging.getLogger(LOG_FILE_ONLY + "." + topic)
+
+
+class FileOnly(logging.Filter):
+    """For every handler but the log file's: keeps log-file-only lines
+    off the screen"""
+
+    def filter(self, record):
+        return not record.name.startswith(LOG_FILE_ONLY)
+
+
 LOG_DIR = ".hbd-logs"
 # How many run logs are kept; older ones are deleted as new ones start
 KEEP = 20
@@ -46,12 +66,17 @@ class RedactingFilter(logging.Filter):
         return True
 
 
-def open_run_log(library_path, keep=KEEP, now=None):
+def open_run_log(library_path, keep=KEEP, now=None, dry_run=False):
     """Start this run's log file. Returns (handler, path), or (None,
-    reason) when it cannot be written, which never stops a run"""
+    reason) when it cannot be written, which never stops a run.
+
+    A dry run's log is named apart (dry-run-<date>.log) and the newest
+    `keep` of those are kept separately, so dry runs never push out a
+    real run's log"""
     folder = os.path.join(library_path, LOG_DIR)
     stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
-    path = os.path.join(folder, "hbd-{0}.log".format(stamp))
+    prefix = "dry-run-" if dry_run else "hbd-"
+    path = os.path.join(folder, "{0}{1}.log".format(prefix, stamp))
     try:
         os.makedirs(folder, exist_ok=True)
         handler = logging.FileHandler(path, encoding="utf-8")
@@ -59,16 +84,17 @@ def open_run_log(library_path, keep=KEEP, now=None):
         return None, error.strerror or str(error)
     handler.setFormatter(RedactingFormatter(FORMAT))
     handler.setLevel(logging.INFO)
-    prune(folder, keep, current=path)
+    prune(folder, keep, current=path, prefix=prefix)
     return handler, path
 
 
-def prune(folder, keep, current=None):
-    """Delete all but the newest `keep` logs. Names sort by time"""
+def prune(folder, keep, current=None, prefix="hbd-"):
+    """Delete all but the newest `keep` logs of one kind. Names sort by
+    time"""
     try:
         logs = sorted(
             name for name in os.listdir(folder)
-            if name.startswith("hbd-") and name.endswith(".log")
+            if name.startswith(prefix) and name.endswith(".log")
         )
     except OSError:
         return

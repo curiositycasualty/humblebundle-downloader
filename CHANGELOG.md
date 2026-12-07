@@ -105,6 +105,10 @@ The interface is new, and the engine underneath no longer draws anything itself.
   why), each emptied folder removed, files skipped as already handled through another order,
   refused download links, unusable bundle pages and quiet request failures. With skip lines
   hidden from the screen, they still go to the log file
+- No more log levels: `HBD_LOGLEVEL` is gone. Everything hbd says is shown and kept in the run log,
+  or kept in the run log only when there would be too much of it for the screen
+- Dry runs keep a log too, named `dry-run-<date>.log` and kept apart, so they never push out a
+  real run's log
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

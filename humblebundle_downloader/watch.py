@@ -24,9 +24,10 @@ import time
 from dataclasses import dataclass, field
 
 from .formatting import _human_duration, _human_size
+from .logs import to_log_file
 
-TIMING = "humblebundle_downloader.timing"
-timing = logging.getLogger(TIMING)
+timing = to_log_file("timing")
+TIMING = timing.name
 logger = logging.getLogger("humblebundle_downloader.download_library")
 
 # Seconds between the watcher's looks
@@ -38,13 +39,6 @@ REPORT_EVERY = 60.0
 # The clocks drifting apart by more than this between two looks means
 # the computer was asleep, not just busy
 ASLEEP_AFTER = 20.0
-
-
-class FileOnly(logging.Filter):
-    """For every handler but the log file's: keeps timing lines out"""
-
-    def filter(self, record):
-        return not record.name.startswith(TIMING)
 
 
 @dataclass

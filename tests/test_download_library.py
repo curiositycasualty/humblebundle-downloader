@@ -1377,7 +1377,7 @@ def test_skip_lines_are_logged_at_info_when_on(caplog):
 
 def on_screen(caplog):
     """What the terminal would show: everything but log-file-only lines"""
-    from humblebundle_downloader.watch import FileOnly
+    from humblebundle_downloader.logs import FileOnly
 
     return [r.getMessage() for r in caplog.records if FileOnly().filter(r)]
 

@@ -32,13 +32,12 @@ from .web import (
     _same_validator,
     _validator_for,
 )
+from .logs import to_log_file
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
-# Detail for the run log file only (see watch.py): what happened to
-# which file, too much for the screen
-detail = logging.getLogger("humblebundle_downloader.timing.detail")
+detail = to_log_file("detail")
 
 
 def _close_quietly(response):
@@ -47,8 +46,7 @@ def _close_quietly(response):
     except Exception:
         pass
 
-# Detail for the run log file only (see watch.py)
-timing = logging.getLogger("humblebundle_downloader.timing")
+timing = to_log_file("timing")
 
 # Re-reading at least this much of a part file is said out loud: on a
 # slow drive it can take minutes, and nothing else moves meanwhile
@@ -326,11 +324,6 @@ class TransferMixin:
             )
             return False
 
-        logger.debug(
-            "Item request: {remote_file_r}, Url: {remote_file}".format(
-                remote_file_r=remote_file_r, remote_file=remote_file
-            )
-        )
         file_info = {}
         if "Last-Modified" in remote_file_r.headers:
             file_info["url_last_modified"] = remote_file_r.headers["Last-Modified"]
@@ -616,7 +609,7 @@ class TransferMixin:
         """
         # The block already shows what is in flight, and a line per start
         # on top of a line per finish just scrolls the history away
-        (logger.debug if self.events.shows_transfers else logger.info)(
+        (detail.info if self.events.shows_transfers else logger.info)(
             "Downloading: {local_filename}".format(local_filename=local_filename)
         )
 

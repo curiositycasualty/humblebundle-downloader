@@ -106,13 +106,37 @@ def test_a_run_keeps_its_log_in_the_library(tmp_path, fake_cli, caplog):
     assert "This run's full log is in " + str(log_file) in caplog.text
 
 
-def test_no_log_file_and_dry_runs_keep_no_log(tmp_path, fake_cli):
+def test_no_log_file_keeps_no_log(tmp_path, fake_cli):
     fake_cli("-l", str(tmp_path), "--no-log-file")
-    fake_cli("-l", str(tmp_path), "--dry-run")
+    fake_cli("-l", str(tmp_path), "--no-log-file", "--dry-run")
     assert not (tmp_path / logs.LOG_DIR).exists()
+
+
+def test_a_dry_run_keeps_a_log_of_its_own_kind(tmp_path, fake_cli):
+    fake_cli("-l", str(tmp_path), "--dry-run")
+    kept = os.listdir(tmp_path / logs.LOG_DIR)
+    assert len(kept) == 1 and kept[0].startswith("dry-run-")
 
 
 def test_a_missing_library_is_not_created_for_the_log(tmp_path, fake_cli):
     missing = tmp_path / "Volumes" / "Books"
     fake_cli("-l", str(missing))
     assert not missing.exists()
+
+
+def test_a_dry_runs_log_is_named_apart_and_pushes_out_no_real_one(tmp_path):
+    folder = tmp_path / logs.LOG_DIR
+    folder.mkdir()
+    for day in range(1, 4):
+        (folder / "hbd-2026-11-0{0}_09-00-00.log".format(day)).write_text("real")
+    handler, path = logs.open_run_log(str(tmp_path), keep=3, dry_run=True,
+                                      now=datetime.datetime(2026, 12, 1, 9))
+    handler.close()
+    assert os.path.basename(path) == "dry-run-2026-12-01_09-00-00.log"
+    assert len(list(folder.glob("hbd-*.log"))) == 3
+
+
+def test_there_are_no_levels_to_set():
+    from humblebundle_downloader import cli
+
+    assert "HBD_LOGLEVEL" not in open(cli.__file__).read()
