@@ -1738,3 +1738,51 @@ def test_every_move_is_logged_with_full_paths_for_the_log_file_only(tmp_path, ca
         lib / "Mixed Bundle" / "Game" / "game.exe",
         lib / "Software" / "Mixed Bundle" / "Game" / "game.exe") in caplog.text
     assert "Each is listed in this run's log" in caplog.text
+
+
+###
+# What happens to which file reaches the run log, if not the screen
+###
+def file_only_lines(caplog):
+    from humblebundle_downloader.watch import FileOnly
+
+    return [r.getMessage() for r in caplog.records if not FileOnly().filter(r)]
+
+
+def test_a_failed_downloads_part_file_removal_is_logged(tmp_path, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    entries, pages = one_big_file()
+    fake = FakeHumble(entries, pages, bodies={"big.zip": b"q" * len(BIG)})
+    library(tmp_path, fake, jobs=1, retries=0).start()
+    part = (tmp_path / "lib" / "Big Bundle" / "Big Game" / "big.zip.part").resolve()
+    assert "Removed {0}: it failed its checksum".format(part) in file_only_lines(caplog)
+
+
+def test_adopted_files_are_named_in_the_log(tmp_path, caplog):
+    import logging
+
+    folder = tmp_path / "lib" / "Big Bundle" / "Big Game"
+    folder.mkdir(parents=True)
+    (folder / "big.zip").write_bytes(BIG)
+    (folder / "big.zip.part").write_bytes(b"half")
+    caplog.set_level(logging.INFO)
+    library(tmp_path, FakeHumble(*one_big_file(), bodies={"big.zip": BIG}), jobs=1).start()
+    lines = file_only_lines(caplog)
+    assert "recorded in the cache rather than downloaded: {0}".format(
+        (folder / "big.zip").resolve()) in " ".join(lines)
+    assert "Removed {0}, a partial download no longer needed".format(
+        (folder / "big.zip.part").resolve()) in lines
+
+
+def test_emptied_folders_removed_after_moves_are_logged(tmp_path, caplog):
+    import logging
+
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
+    caplog.set_level(logging.INFO)
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True).start()
+    lib = (tmp_path / "lib").resolve()
+    lines = file_only_lines(caplog)
+    assert "Removed the emptied folder {0}".format(lib / "Mixed Bundle" / "Comic") in lines
+    assert "Removed the emptied folder {0}".format(lib / "Mixed Bundle") in lines

@@ -10,6 +10,9 @@ from .humble_site import SignedUrl
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
+# Detail for the run log file only (see watch.py): what happened to
+# which file, too much for the screen
+detail = logging.getLogger("humblebundle_downloader.timing.detail")
 
 
 # --prefer-format keyword: the biggest file, whatever its format
@@ -164,7 +167,8 @@ class SelectionMixin:
         if self.log_skipped:
             logger.info(message)
         else:
-            logger.debug(message)
+            # Off the screen, still in the log file
+            detail.info(message)
 
     def _should_download_file_by_ext_and_log(self, filename):
         if self._should_download_file_by_ext(filename) is False:

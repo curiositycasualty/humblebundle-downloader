@@ -17,6 +17,9 @@ from .models import ASMJS, EXTERNAL, FILE, Order
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
+# Detail for the run log file only (see watch.py): what happened to
+# which file, too much for the screen
+detail = logging.getLogger("humblebundle_downloader.timing.detail")
 # Every file moved, in full: for the run log file, not the screen
 moves = logging.getLogger("humblebundle_downloader.timing.moves")
 
@@ -459,9 +462,9 @@ class WalkMixin:
             raise FileExistsError
 
         if not self._claim(local_file):
-            logger.debug(
-                "Already handled {local_file} this run".format(
-                    local_file=local_file
+            detail.info(
+                "Already handled this run, as part of another order: {local_file}".format(
+                    local_file=os.path.abspath(local_file)
                 )
             )
             raise FileExistsError
@@ -652,6 +655,7 @@ class WalkMixin:
                 os.rmdir(folder)
             except OSError:
                 return
+            moves.info("Removed the emptied folder {0}".format(folder))
             folder = os.path.dirname(folder)
 
     def _claim(self, local_file):

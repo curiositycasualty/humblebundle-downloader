@@ -173,6 +173,7 @@ def apply(library_path, the_plan):
                 if os.path.exists(ds):
                     os.remove(ds)
                 os.rmdir(root)
+                moves.info("Removed the emptied folder {0}".format(os.path.abspath(root)))
                 removed += 1
     _repoint_cache(library_path, the_plan.merges)
     return removed

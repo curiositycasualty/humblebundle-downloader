@@ -1375,28 +1375,37 @@ def test_skip_lines_are_logged_at_info_when_on(caplog):
     assert "passed over something" in caplog.text
 
 
-def test_skip_lines_drop_to_debug_when_off(caplog):
+def on_screen(caplog):
+    """What the terminal would show: everything but log-file-only lines"""
+    from humblebundle_downloader.watch import FileOnly
+
+    return [r.getMessage() for r in caplog.records if FileOnly().filter(r)]
+
+
+def in_log_file(caplog):
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_hidden_skip_lines_leave_the_screen_but_not_the_log_file(caplog):
     dl = DownloadLibrary("x", log_skipped=False)
     with caplog.at_level(logging.INFO):
         dl._log_skip("passed over something")
-    assert caplog.text == ""
-
-    with caplog.at_level(logging.DEBUG):
-        dl._log_skip("passed over something")
-    assert "passed over something" in caplog.text
+    assert on_screen(caplog) == []
+    assert in_log_file(caplog) == ["passed over something"]
 
 
 def test_the_extension_filter_line_follows_the_setting(caplog):
     loud = DownloadLibrary("x", ext_include=["cbz"])
     with caplog.at_level(logging.INFO):
         assert loud._should_download_file_by_ext_and_log("book.pdf") is False
-    assert "Skipping the file book.pdf" in caplog.text
+    assert "Skipping the file book.pdf" in on_screen(caplog)
 
     caplog.clear()
     quiet = DownloadLibrary("x", ext_include=["cbz"], log_skipped=False)
     with caplog.at_level(logging.INFO):
         assert quiet._should_download_file_by_ext_and_log("book.pdf") is False
-    assert caplog.text == ""
+    assert on_screen(caplog) == []
+    assert "Skipping the file book.pdf" in in_log_file(caplog)
 
 
 def test_hiding_skip_lines_does_not_change_what_is_downloaded():

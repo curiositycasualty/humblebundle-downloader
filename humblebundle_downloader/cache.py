@@ -15,6 +15,9 @@ from .watch import timing
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
+# Detail for the run log file only (see watch.py): what happened to
+# which file, too much for the screen
+detail = logging.getLogger("humblebundle_downloader.timing.detail")
 
 
 # Longest the cache goes unwritten while files are being recorded
@@ -148,11 +151,15 @@ class CacheMixin:
                 self._keep_larger(local_file, on_disk, served)
 
         self.adopted_count += 1
-        logger.debug(
-            "Already have {local_file}, recording it".format(local_file=local_file)
+        detail.info(
+            "Already on disk at the right size, so recorded in the cache rather "
+            "than downloaded: {local_file}".format(local_file=os.path.abspath(local_file))
         )
         if self.dry_run is not True:
             # Whatever an earlier run left half done is not needed now
+            if os.path.exists(local_file + ".part"):
+                detail.info("Removed {0}, a partial download no longer needed".format(
+                    os.path.abspath(local_file + ".part")))
             _remove_quietly(local_file + ".part")
             _remove_quietly(_resume_note(local_file + ".part"))
         if self.dry_run is not True:

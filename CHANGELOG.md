@@ -101,6 +101,10 @@ The interface is new, and the engine underneath no longer draws anything itself.
 - `--fix-garbled-names` also renames a garbled folder that has no rightly named one beside it
 - Every file moved (by `--reorganize`, a run with `--by-platform`, or `--fix-garbled-names`) is
   listed in the run log with its full old and new paths; a dry run shows them on screen instead
+- The run log also names each file adopted into the cache, each partial download removed (and
+  why), each emptied folder removed, files skipped as already handled through another order,
+  refused download links, unusable bundle pages and quiet request failures. With skip lines
+  hidden from the screen, they still go to the log file
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

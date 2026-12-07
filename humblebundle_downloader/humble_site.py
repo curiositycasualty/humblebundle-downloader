@@ -33,6 +33,9 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
+# Detail for the run log file only (see watch.py): what happened to
+# which file, too much for the screen
+detail = logging.getLogger("humblebundle_downloader.timing.detail")
 
 BASE_URL = "https://www.humblebundle.com"
 LIBRARY_PATH = "/home/library"
@@ -647,7 +650,7 @@ class HumbleSite:
             except NotSignedIn:
                 raise
             except Exception as error:
-                logger.debug(
+                detail.info(
                     "Bundle page {bundle_id} unusable ({error}), reading "
                     "its items one by one".format(bundle_id=bundle_id, error=error)
                 )

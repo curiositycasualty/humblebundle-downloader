@@ -36,6 +36,9 @@ from .web import (
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
 logger = logging.getLogger("humblebundle_downloader.download_library")
+# Detail for the run log file only (see watch.py): what happened to
+# which file, too much for the screen
+detail = logging.getLogger("humblebundle_downloader.timing.detail")
 
 
 def _close_quietly(response):
@@ -107,7 +110,7 @@ class TransferMixin:
             return None
 
         if head_r.status_code != 200:
-            logger.debug(
+            detail.info(
                 "File unavailable {remote_file} status code {status_code}".format(
                     remote_file=remote_file, status_code=head_r.status_code
                 )
@@ -194,7 +197,7 @@ class TransferMixin:
             response.close()
         except Exception:
             pass
-        logger.debug(
+        detail.info(
             "The download url for {name} was refused, signing a fresh "
             "one".format(name=url.filename)
         )
@@ -239,7 +242,7 @@ class TransferMixin:
                     method=method.upper(), url=url
                 )
                 if quiet:
-                    logger.debug(trouble)
+                    detail.info(trouble)
                 else:
                     logger.exception(trouble)
                 return None
@@ -258,7 +261,7 @@ class TransferMixin:
             "attempts".format(url=url, count=self.retries + 1)
         )
         if quiet:
-            logger.debug(exhausted)
+            detail.info(exhausted)
         else:
             logger.error(exhausted)
         return None
@@ -311,7 +314,7 @@ class TransferMixin:
 
         # Check to see if the file still exists
         if remote_file_r.status_code not in (200, 206):
-            logger.debug(
+            detail.info(
                 "File unavailable {remote_file} status code {status_code}".format(
                     remote_file=remote_file, status_code=remote_file_r.status_code
                 )
@@ -491,6 +494,11 @@ class TransferMixin:
             # is not to be trusted. Any previously downloaded copy of
             # the file is left untouched either way
             if not stopped or not os.path.exists(_resume_note(part_file)):
+                if os.path.exists(part_file):
+                    detail.info("Removed {0}: {1}".format(
+                        os.path.abspath(part_file),
+                        "stopped, with nothing to resume it from" if stopped
+                        else "the download failed, so what it holds cannot be trusted"))
                 _remove_quietly(part_file)
                 _remove_quietly(_resume_note(part_file))
 
@@ -683,6 +691,8 @@ class TransferMixin:
                             "{0} failed its checksum after being picked up from "
                             "{1} an earlier run left".format(
                                 label, _human_size(self._thread_local.carried)))
+                    detail.info("Removed {0}: it failed its checksum".format(
+                        os.path.abspath(part_file)))
                     _remove_quietly(part_file)
                     already = 0
                 else:
@@ -959,6 +969,9 @@ class TransferMixin:
 
     def _from_the_top(self, remote_file, part_file):
         """Throw the part file away and ask for the whole file"""
+        if os.path.exists(part_file):
+            detail.info("Removed {0}, to download the file again from the start".format(
+                os.path.abspath(part_file)))
         _remove_quietly(part_file)
         response = self._get_with_backoff(remote_file)
         if response is None:
