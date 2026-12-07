@@ -418,8 +418,14 @@ hbd --by-platform --reorganize --dry-run    # what would move
 hbd --by-platform --reorganize              # move it
 ```
 
-Only the platform folder is ever changed: a file is not moved because its bundle has another name
-now. Emptied folders are removed.
+An item's whole folder moves with it: older versions `--update` kept, formats `--prefer-format`
+passed over, anything else in it. When an item is split between folders (a book with its
+audiobook), each leftover file goes where files of its extension went, and stays put when that is
+not clear. Nothing is overwritten, and emptied folders are removed.
+
+Only the platform folder is ever changed: a file is not moved because its bundle or item has
+another name now. `--reorganize` ends by saying how many files it left for that reason, and the run
+log lists their folders.
 
 ### Folders with garbled names
 

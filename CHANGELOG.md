@@ -96,7 +96,9 @@ The interface is new, and the engine underneath no longer draws anything itself.
 - `--by-platform` puts files under `Books` (ebooks and comics), `Audio`, `Video` or `Software`
   (games and the rest) by the platform Humble gives each, item by item. Files already downloaded
   are moved into place as a run reaches them, and back out when it is turned off
-- `--reorganize` moves the whole library into the chosen layout and downloads nothing
+- `--reorganize` moves the whole library into the chosen layout and downloads nothing, taking each
+  item's whole folder along (older versions, formats not chosen), and says what it left behind
+- `--fix-garbled-names` also renames a garbled folder that has no rightly named one beside it
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

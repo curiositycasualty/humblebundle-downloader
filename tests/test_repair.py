@@ -121,3 +121,13 @@ def test_it_goes_on_its_own(capsys):
     with pytest.raises(SystemExit):
         parse_args(["-l", "x", "-s", "y", "--fix-garbled-names", "--reset-cache"])
     assert "goes on its own" in capsys.readouterr().err
+
+
+def test_a_garbled_folder_with_no_right_one_is_renamed(tmp_path):
+    bundle = tmp_path / "Crime Bundle"
+    write(bundle / "Quarryâs War" / "quarryswar.pdf", 10)
+    pairs = repair.find(str(tmp_path), [("Crime Bundle", ["Quarry’s War"])])
+    assert [(os.path.basename(s), os.path.basename(t)) for s, t in pairs] == [("Quarryâs War", "Quarrys War")]
+    repair.apply(str(tmp_path), repair.plan(pairs))
+    assert (bundle / "Quarrys War" / "quarryswar.pdf").exists()
+    assert not (bundle / "Quarryâs War").exists()

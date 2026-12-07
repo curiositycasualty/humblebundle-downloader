@@ -1634,3 +1634,80 @@ def test_reorganize_is_not_for_the_config_file_and_goes_alone(capsys):
     with pytest.raises(SystemExit):
         parse_args(["-l", "x", "-s", "y", "--reorganize", "--verify"])
     assert "--reorganize goes with" in capsys.readouterr().err
+
+
+def item_with_formats():
+    entries = [entry("e1", "b1", "Comic", "Book Bundle")]
+    pages = {"/home/library/b1": bundle_page(
+        "b1", "Book Bundle",
+        entitlement("e1", "Comic", download(
+            "k-one", "ebook", real_struct("one.pdf"), real_struct("one.epub", kind="EPUB"))),
+    )}
+    return entries, pages
+
+
+def test_an_items_other_files_move_with_it(tmp_path, caplog):
+    # Older versions --update kept, and formats not chosen this run
+    import logging
+
+    library(tmp_path, FakeHumble(*item_with_formats()), jobs=1).start()
+    lib = tmp_path / "lib"
+    old = lib / "Book Bundle" / "Comic"
+    (old / "one_2023-11-02.pdf").write_bytes(b"older")
+    (old / "extras").mkdir()
+    (old / "extras" / "notes.txt").write_bytes(b"notes")
+
+    caplog.set_level(logging.INFO)
+    dry = FakeHumble(*item_with_formats())
+    library(tmp_path, dry, jobs=1, by_platform=True, reorganize=True, dry_run=True,
+            prefer_format=["pdf"]).start()
+    assert "4 file(s) would be moved" in caplog.text
+
+    library(tmp_path, FakeHumble(*item_with_formats()), jobs=1, by_platform=True,
+            reorganize=True, prefer_format=["pdf"]).start()
+    assert files_under(lib) == [
+        "Books/Book Bundle/Comic/extras/notes.txt",
+        "Books/Book Bundle/Comic/one.epub",
+        "Books/Book Bundle/Comic/one.pdf",
+        "Books/Book Bundle/Comic/one_2023-11-02.pdf",
+    ]
+    assert not (lib / "Book Bundle").exists()
+
+
+def test_a_split_item_sends_each_leftover_where_its_kind_went(tmp_path):
+    entries = [entry("e1", "b1", "Story", "Mixed")]
+    pages = {"/home/library/b1": bundle_page(
+        "b1", "Mixed",
+        entitlement("e1", "Story",
+                    download("k-one", "ebook", real_struct("one.pdf")),
+                    download("k-two", "audio", real_struct("two.zip", b"audio " * 50, kind="MP3"))),
+    )}
+    bodies = dict(BODIES, **{"two.zip": b"audio " * 50})
+    library(tmp_path, FakeHumble(entries, pages, bodies=bodies), jobs=1).start()
+    lib = tmp_path / "lib"
+    old = lib / "Mixed" / "Story"
+    (old / "one_old.pdf").write_bytes(b"older book")
+    (old / "two_old.zip").write_bytes(b"older audio")
+    (old / "readme.txt").write_bytes(b"which?")
+    library(tmp_path, FakeHumble(entries, pages, bodies=bodies), jobs=1, by_platform=True,
+            reorganize=True).start()
+    assert (lib / "Books" / "Mixed" / "Story" / "one_old.pdf").exists()
+    assert (lib / "Audio" / "Mixed" / "Story" / "two_old.zip").exists()
+    # Matches neither, so stays put rather than being guessed at
+    assert (old / "readme.txt").exists()
+
+
+def test_reorganize_says_what_it_left_and_not_that_nothing_downloaded(tmp_path, caplog):
+    import logging
+
+    library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1).start()
+    lib = tmp_path / "lib"
+    renamed = lib / "Bundle Since Renamed" / "Item"
+    renamed.mkdir(parents=True)
+    (renamed / "x.pdf").write_bytes(b"x")
+    caplog.set_level(logging.INFO)
+    dl = library(tmp_path, FakeHumble(*mixed_bundle()), jobs=1, by_platform=True, reorganize=True)
+    assert dl.watch.describe_idle is None
+    dl.start()
+    assert "1 file(s) in 1 folder(s) were left where they are" in caplog.text
+    assert "Left behind: 1 file(s) in " + str(renamed.parent) in caplog.text

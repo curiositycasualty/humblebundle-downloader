@@ -230,7 +230,13 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         self.relocated_count = 0
         # --reorganize: only move files into this run's layout
         self.reorganize = bool(reorganize)
+        if self.reorganize:
+            # Nothing is meant to download, so "nothing has downloaded
+            # for a minute" says nothing
+            self.watch.describe_idle = None
         self._platform_folders = None
+        # Dry runs: files already counted as to be moved
+        self._would_move = set()
         # Files Humble has replaced without updating its listing
         self.stale_listings = 0
         # (path, why) for every file this run gave up on, so the run can
@@ -479,6 +485,8 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 )
             )
 
+        if self.reorganize:
+            self._report_left_behind()
         if self.reorganize and not self.relocated_count:
             logger.info(
                 "Nothing to move: every file on disk is already where "
@@ -837,6 +845,38 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         size = None if job is None else job.get("listed_size")
         key = size if isinstance(size, int) and size >= 0 else float("inf")
         return (key, next(self._job_seq), job)
+
+    def _report_left_behind(self):
+        """After --reorganize: what is still in the other layout, which
+        is what Humble does not list under the same bundle and item names
+        any more. Counted per top folder, each listed in the run log"""
+        top = self.library_path
+        if self.by_platform:
+            roots = [os.path.join(top, name) for name in sorted(os.listdir(top))
+                     if name not in FOLDERS and not name.startswith(".")
+                     and os.path.isdir(os.path.join(top, name))]
+        else:
+            roots = []
+            for folder in FOLDERS:
+                path = os.path.join(top, folder)
+                if os.path.isdir(path):
+                    roots += [os.path.join(path, name) for name in sorted(os.listdir(path))
+                              if os.path.isdir(os.path.join(path, name))]
+        counts = []
+        for root in roots:
+            count = sum(1 for _, _, names in os.walk(root) for name in names if name != ".DS_Store")
+            if count:
+                counts.append((root, count))
+        if not counts:
+            return
+        total = sum(count for _, count in counts)
+        logger.info(
+            "{total} file(s) in {n} folder(s) were left where they are: Humble no longer lists "
+            "them under the same bundle and item names (bundles or items renamed since, or "
+            "versions it no longer lists). The folders are listed in the run log".format(
+                total=total, n=len(counts)))
+        for root, count in counts:
+            timing.info("Left behind: {0} file(s) in {1}".format(count, root))
 
     def _describe_idle(self):
         """What the run is waiting on, when nothing is downloading"""

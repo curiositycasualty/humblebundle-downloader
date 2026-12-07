@@ -110,59 +110,67 @@ class WalkMixin:
 
     def _process_product(self, order_id, bundle_title, product):
         product_title = _clean_name(product.title)
-        for download in product.downloads:
-            if self._should_download_platform(download.platform) is False:
-                self._log_skip(
-                    "Skipping {platform} for {product_title}".format(
-                        platform=download.platform, product_title=product_title
+        try:
+            for download in product.downloads:
+                self._process_platform_download(order_id, bundle_title, product_title, download)
+        finally:
+            # What is left of the product in the other layout: older
+            # versions, formats not chosen this run
+            self._sweep_product(bundle_title, product_title, product)
+
+    def _process_platform_download(self, order_id, bundle_title, product_title, download):
+        if self._should_download_platform(download.platform) is False:
+            self._log_skip(
+                "Skipping {platform} for {product_title}".format(
+                    platform=download.platform, product_title=product_title
+                )
+            )
+            return
+
+        # Under its platform's folder, with --by-platform
+        root = self.library_path
+        if self.by_platform:
+            root = os.path.join(root, folder_for(download.platform))
+        # As spelled on disk, when it is there under another
+        # Unicode form of its name
+        product_folder = _on_disk(self.library_path, os.path.join(
+            root, bundle_title, product_title
+        ))
+        if self.dry_run is False and not self.reorganize:
+            try:
+                os.makedirs(product_folder)
+            except OSError:
+                pass
+
+        for entry in self._select_by_format(
+            download.files, product_title, download.platform
+        ):
+            try:
+                if entry.kind == FILE:
+                    self._process_file(order_id, product_folder, entry)
+                elif entry.kind == ASMJS:
+                    self._process_asmjs(order_id, product_folder, entry)
+                elif entry.kind == EXTERNAL:
+                    logger.info(
+                        "External url found: {bundle_title}/{product_title} : {url}".format(
+                            bundle_title=bundle_title,
+                            product_title=product_title,
+                            url=entry.url,
+                        )
+                    )
+                else:
+                    logger.info(
+                        "No downloadable url(s) found: {bundle_title}/{product_title}".format(
+                            bundle_title=bundle_title, product_title=product_title
+                        )
+                    )
+                    logger.info(entry.struct)
+            except Exception:
+                logger.exception(
+                    "Failed to download this 'file':\n{struct}".format(
+                        struct=entry.struct
                     )
                 )
-                continue
-
-            # Under its platform's folder, with --by-platform
-            root = self.library_path
-            if self.by_platform:
-                root = os.path.join(root, folder_for(download.platform))
-            # As spelled on disk, when it is there under another
-            # Unicode form of its name
-            product_folder = _on_disk(self.library_path, os.path.join(
-                root, bundle_title, product_title
-            ))
-            if self.dry_run is False and not self.reorganize:
-                try:
-                    os.makedirs(product_folder)
-                except OSError:
-                    pass
-
-            for entry in self._select_by_format(
-                download.files, product_title, download.platform
-            ):
-                try:
-                    if entry.kind == FILE:
-                        self._process_file(order_id, product_folder, entry)
-                    elif entry.kind == ASMJS:
-                        self._process_asmjs(order_id, product_folder, entry)
-                    elif entry.kind == EXTERNAL:
-                        logger.info(
-                            "External url found: {bundle_title}/{product_title} : {url}".format(
-                                bundle_title=bundle_title,
-                                product_title=product_title,
-                                url=entry.url,
-                            )
-                        )
-                    else:
-                        logger.info(
-                            "No downloadable url(s) found: {bundle_title}/{product_title}".format(
-                                bundle_title=bundle_title, product_title=product_title
-                            )
-                        )
-                        logger.info(entry.struct)
-                except Exception:
-                    logger.exception(
-                        "Failed to download this 'file':\n{struct}".format(
-                            struct=entry.struct
-                        )
-                    )
 
     def _process_file(self, order_id, product_folder, entry):
         """An ordinary file: queue it if it needs downloading"""
@@ -531,6 +539,9 @@ class WalkMixin:
                 continue
             if self.dry_run:
                 logger.debug("Would move {0} to {1}".format(old, local_file))
+                # So the sweep of its product does not count it again
+                with self._claim_lock:
+                    self._would_move.update(source for source, _ in moves)
             else:
                 os.makedirs(os.path.dirname(local_file), exist_ok=True)
                 for source, target in moves:
@@ -544,6 +555,73 @@ class WalkMixin:
                 self.relocated_count += 1
             return True
         return False
+
+    def _sweep_product(self, bundle_title, product_title, product):
+        """Move what is left of a product's folder in the other layout
+        to where its files went: older versions --update kept, formats
+        --prefer-format passed over, anything else in it. A product split
+        between platform folders (a book with its audiobook) has each
+        leftover go where files of its extension went, and one that
+        matches none of them stays. Nothing is overwritten
+        """
+        targets = {}
+        for download in product.downloads:
+            root = self.library_path
+            if self.by_platform:
+                root = os.path.join(root, folder_for(download.platform))
+            exts = targets.setdefault(root, set())
+            for entry in download.files:
+                name = getattr(entry, "filename", None) or ""
+                if "." in name:
+                    exts.add(name.rsplit(".", 1)[-1].lower())
+        if not targets or not (self.by_platform or self._platform_folders_present()):
+            return
+        rest = os.path.join(bundle_title, product_title)
+        roots = [self.library_path] + [
+            os.path.join(self.library_path, folder) for folder in self._platform_folders_present()]
+        for root in roots:
+            if root in targets:
+                continue
+            old = _on_disk(self.library_path, os.path.join(root, rest))
+            if not os.path.isdir(old):
+                continue
+            moved = 0
+            for here, _dirs, names in os.walk(old):
+                for name in names:
+                    if name == ".DS_Store":
+                        continue
+                    source = os.path.join(here, name)
+                    if source in self._would_move:
+                        continue
+                    target_root = self._sweep_target(targets, name)
+                    if target_root is None:
+                        continue
+                    target = os.path.join(
+                        _on_disk(self.library_path, os.path.join(target_root, rest)),
+                        os.path.relpath(source, old))
+                    if os.path.lexists(target):
+                        continue
+                    moved += 1
+                    if self.dry_run:
+                        logger.debug("Would move {0} to {1}".format(source, target))
+                        continue
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    os.replace(source, target)
+                    logger.debug("Moved {0} to {1}".format(source, target))
+            if moved:
+                with self._claim_lock:
+                    self.relocated_count += moved
+                if not self.dry_run:
+                    for here, _dirs, _names in sorted(os.walk(old), key=lambda w: -len(w[0])):
+                        self._prune_empty(here)
+
+    @staticmethod
+    def _sweep_target(targets, name):
+        if len(targets) == 1:
+            return next(iter(targets))
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        matching = [root for root, exts in targets.items() if ext in exts]
+        return matching[0] if len(matching) == 1 else None
 
     def _platform_folders_present(self):
         """Platform folders at the top of the library, looked up once"""

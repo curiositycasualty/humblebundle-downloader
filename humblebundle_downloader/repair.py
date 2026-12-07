@@ -106,9 +106,11 @@ def _find_in(library_path, titles):
             inside = _listing(folder)
             for product in products:
                 wrong, right = garbled(product), _clean_name(product)
-                if wrong and wrong in inside and right in inside:
+                if wrong and wrong in inside:
+                    # Merged into the right folder, or renamed to it
+                    # when there is none
                     source = os.path.join(folder, inside[wrong])
-                    target = os.path.join(folder, inside[right])
+                    target = os.path.join(folder, inside.get(right, right))
                     if os.path.isdir(source) and source != target and (source, target) not in pairs:
                         pairs.append((source, target))
     return pairs
