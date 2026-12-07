@@ -215,7 +215,15 @@ in the ordinary terminal so they stay in your scrollback. Anything meant for std
 Each run's whole log is also kept in the library, in `.hbd-logs/`, with times and levels: every
 file as it finished, everything skipped and why, every warning. The newest 20 are kept, and the
 run ends by saying where its log is. Dry runs keep none, so they never push out a real run's log,
-and `--no-log-file` turns it off. Download urls carry a token that works for a day, so their query
+and `--no-log-file` turns it off. The log file also says where the run's time went, in lines the screen never shows: how long each
+file waited for a free slot, took to connect, spent transferring (and how much of that with no data
+arriving) and took to finish; each time a download went quiet for 30 seconds and when it got going
+again; each reconnection, why the connection before it broke and what the server answered; any
+cache save that held finished downloads up; once a minute, how fast everything in flight is going;
+and when the computer was asleep, which stalls every download at once. That last one also shows on
+screen. When a run seems slow or stop-start, its log says why.
+
+Download urls carry a token that works for a day, so their query
 strings are taken out of every line logged anywhere; `--print-urls` still prints them whole.
 
 When hbd is not run in a terminal (piped, redirected to a file, or from cron) there is no interface,

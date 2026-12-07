@@ -445,10 +445,14 @@ def start_run_log(cli_args):
     """Keep this run's whole log in the library, and redact urls in
     every line logged anywhere. Returns what finish_run_log needs"""
     from .logs import RedactingFilter, open_run_log
+    from .watch import FileOnly
 
     root = logging.getLogger()
     for handler in root.handlers:
         handler.addFilter(RedactingFilter())
+        if getattr(handler, "stream", None) in (sys.stderr, sys.stdout):
+            # Timing details are for the log file; the terminal has enough
+            handler.addFilter(FileOnly())
     if cli_args.no_log_file or cli_args.dry_run:
         return None
     if not os.path.isdir(cli_args.library_path):

@@ -8,7 +8,9 @@ import tempfile
 import time
 
 from .errors import LibraryPathError
-from .files import _coerce_size, _much_smaller, _remove_quietly, _resume_note
+from .files import _coerce_size, _file_size, _much_smaller, _remove_quietly, _resume_note
+from .formatting import _human_size
+from .watch import timing
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
@@ -17,6 +19,8 @@ logger = logging.getLogger("humblebundle_downloader.download_library")
 
 # Longest the cache goes unwritten while files are being recorded
 CACHE_FLUSH_SECONDS = 5.0
+# A cache write taking longer than this gets a line in the log file
+CACHE_SLOW_WRITE = 0.5
 
 
 class CacheMixin:
@@ -36,11 +40,15 @@ class CacheMixin:
         on disk, which the next run recognises and records without
         downloading them again
         """
+        asked = time.monotonic()
         with self._cache_lock:
+            waited = time.monotonic() - asked
             self.cache_data[cache_file_key] = file_info
             self._cache_dirty = True
             if time.time() - self._cache_written_at >= CACHE_FLUSH_SECONDS:
                 self._flush_cache_locked()
+        # How long this waited for another thread's write, for the log
+        return waited
 
     def _flush_cache(self, wait=None):
         """Write the cache out if anything has changed since it last was.
@@ -70,6 +78,7 @@ class CacheMixin:
         is atomic, so what is on disk is always one whole version or the
         other.
         """
+        began = time.monotonic()
         folder = os.path.dirname(self.cache_file) or "."
         handle, temp_path = tempfile.mkstemp(
             prefix=".cache.json.", suffix=".tmp", dir=folder
@@ -88,6 +97,16 @@ class CacheMixin:
         except Exception:
             _remove_quietly(temp_path)
             raise
+        took = time.monotonic() - began
+        stats = self._cache_stats
+        stats["writes"] += 1
+        stats["total"] += took
+        stats["longest"] = max(stats["longest"], took)
+        if took >= CACHE_SLOW_WRITE:
+            timing.info("Saved the cache ({size}, {n:,} entries) in {took:.1f}s; "
+                        "finished downloads wait for it".format(
+                            size=_human_size(_file_size(self.cache_file)),
+                            n=len(self.cache_data), took=took))
 
     def _adopt(self, cache_file_key, local_file, file_size, remote_file=None):
         """Take a file already on disk as downloaded, when the cache has

@@ -255,7 +255,7 @@ class FakeSite:
             return Response(self.pages[path])
         return Response("not found", status_code=404)
 
-    def post(self, url, headers=None, data=None, files=None):
+    def post(self, url, headers=None, data=None, files=None, **kwargs):
         path = url.replace("https://www.humblebundle.com", "")
         action = headers["Next-Action"]
         self.posts.append((path, action))
@@ -551,7 +551,7 @@ def test_signed_url_resolves_late_and_prints_without_a_token():
 class SignedOutListing(FakeSite):
     """What Humble really does: 200, an empty library, and the reason"""
 
-    def post(self, url, headers=None, data=None, files=None):
+    def post(self, url, headers=None, data=None, files=None, **kwargs):
         return Response(action_response({
             "results": [], "bundlesCount": 0, "requestId": "1",
             "pagination": {"page": 1, "totalDocs": 0, "totalPages": 1},
@@ -598,7 +598,7 @@ def test_signed_out_separates_cookies_for_other_hosts():
 
 def test_any_other_listing_error_is_reported():
     class Broken(FakeSite):
-        def post(self, url, headers=None, data=None, files=None):
+        def post(self, url, headers=None, data=None, files=None, **kwargs):
             return Response(action_response({"results": [], "success": False, "error": "upstream_error"}))
 
     with pytest.raises(SiteError, match="upstream_error"):

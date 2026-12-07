@@ -6,6 +6,14 @@ import re
 
 from .files import _coerce_size
 
+# Seconds to wait for a connection, and then for each next piece of a
+# download. Without the second, a connection that goes quiet (the
+# computer slept, the network changed, the server stopped sending) was
+# waited on for as long as the operating system let it live, which can
+# be hours, holding its slot all the while. With it, a quiet minute
+# ends the connection and the download picks up where it was
+DOWNLOAD_TIMEOUT = (30, 60)
+
 
 # Retried at the transport layer. 429 is deliberately absent: it is
 # handled explicitly so the whole pool backs off together

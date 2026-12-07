@@ -50,6 +50,9 @@ VAULT_TITLE = "Humble Vault"
 DOWNLOADABLE = "download_drm_free"
 
 LIST_PAGE_SIZE = 1000
+# Seconds to wait for Humble's site to connect, and then to answer. A
+# listing of a thousand entries takes a while to work out, so generous
+SITE_TIMEOUT = (30, 120)
 # Bundle pages read at once, ahead of the bundle being checked. Each is a
 # second or so of Humble working out the page, little of it bandwidth
 READERS = 4
@@ -282,6 +285,7 @@ class HumbleSite:
         return self.base_url + path
 
     def _get(self, path, session=None, **kwargs):
+        kwargs.setdefault("timeout", SITE_TIMEOUT)
         response = (session or self.session).get(self._url(path), **kwargs)
         self._check_signed_in(response)
         return response
@@ -343,7 +347,8 @@ class HumbleSite:
             if data is not None:
                 headers["Content-Type"] = "text/plain;charset=UTF-8"
             response = (session or self.session).post(
-                self._url(path), headers=headers, data=data, files=files
+                self._url(path), headers=headers, data=data, files=files,
+                timeout=SITE_TIMEOUT,
             )
             self._check_signed_in(response)
             if response.status_code != 404:
@@ -409,7 +414,7 @@ class HumbleSite:
         html = self._get(path).text
         for chunk in dict.fromkeys(CHUNK_RE.findall(html)):
             try:
-                script = self.session.get(self._url(chunk)).text
+                script = self.session.get(self._url(chunk), timeout=SITE_TIMEOUT).text
             except Exception:
                 logger.debug("Could not read {chunk}".format(chunk=chunk))
                 continue

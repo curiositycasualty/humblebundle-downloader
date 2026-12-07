@@ -22,6 +22,7 @@ from .files import (
 from .formatting import _human_size
 from .humble_site import NotSignedIn, SignedUrl
 from .web import (
+    DOWNLOAD_TIMEOUT,
     THROTTLE_STATUSES,
     _content_range_total,
     _retry_after_seconds,
@@ -208,6 +209,7 @@ class TransferMixin:
                 return None
 
             try:
+                kwargs.setdefault("timeout", DOWNLOAD_TIMEOUT)
                 response = getattr(self._session(), method)(url, **kwargs)
             except Exception:
                 trouble = "Failed to {method} {url}".format(
@@ -250,6 +252,7 @@ class TransferMixin:
         # Why there is no response, when there is none: set by whatever
         # gave up on getting one
         self._thread_local.trouble = None
+        picked = time.monotonic()
         held = _resume_point(part_file)
         if held is not None:
             already, validator = held
@@ -270,6 +273,11 @@ class TransferMixin:
                 remote_file_r = None
         else:
             remote_file_r = self._get_with_backoff(remote_file)
+        # For the log: time waiting for a slot, and time to connect
+        self._thread_local.timing = (
+            max(0.0, picked - job.get("queued_at", picked)),
+            time.monotonic() - picked,
+        )
         if remote_file_r is None:
             self._note_skip()
             self._record_failure(
@@ -416,6 +424,9 @@ class TransferMixin:
         except (Exception, KeyboardInterrupt) as e:
             stopped = isinstance(e, (Interrupted, KeyboardInterrupt))
             skipped = isinstance(e, Skipped)
+            self.watch.finished(
+                self.watch.end(label), _file_size(part_file), 0.0, 0.0, ok=False,
+                how="skipped" if skipped else "stopped" if stopped else "failed")
             if skipped:
                 with self._notice_lock:
                     self._skipping.discard(label)
@@ -470,8 +481,12 @@ class TransferMixin:
             self.events.file_finished(label, ok=True)
 
             file_info["path"] = self._library_relpath(local_filename)
-            self._update_cache_data(cache_file_key, file_info)
+            cache_wait = self._update_cache_data(cache_file_key, file_info)
             self._log_finished(local_filename, written, time.time() - started)
+            flow = self.watch.end(label)
+            if flow is not None:
+                self.watch.finished(
+                    flow, written, time.monotonic() - flow.last_data, cache_wait or 0.0)
             result = True
 
         finally:
@@ -577,6 +592,9 @@ class TransferMixin:
         self.events.file_started(label, total)
         if already:
             self.events.file_progress(label, already)
+        queued_wait, connect = getattr(self._thread_local, "timing", None) or (0.0, 0.0)
+        self._thread_local.timing = None
+        flow = self.watch.begin(label, queued_wait, connect, already)
 
         # What the last download that failed its checksum hashed to
         mismatched = None
@@ -638,6 +656,13 @@ class TransferMixin:
                 if resumed is None:
                     raise
                 response, append, total = resumed
+                self.watch.reconnected(flow, already if append else 0, "after {kind}: {what}".format(
+                    kind=type(error).__name__,
+                    what="the server sent the rest from {0} (http {1})".format(
+                        _human_size(already), getattr(response, "status_code", "?"))
+                    if append else "the server started it again from nothing (http {0})".format(
+                        getattr(response, "status_code", "?")),
+                ))
                 if append is False:
                     already = 0
 
@@ -862,6 +887,7 @@ class TransferMixin:
         holds when appending, so the progress bar counts the whole file
         """
         written = already
+        flow = self.watch.flows.get(label) if label is not None else None
         with open(part_file, "ab" if append else "wb") as outfile:
             for data in response.iter_content(chunk_size=4096):
                 if self._paused.is_set():
@@ -879,6 +905,8 @@ class TransferMixin:
                     hasher.update(data)
                 if label is not None:
                     self.events.file_progress(label, written)
+                if flow is not None:
+                    self.watch.data(flow, written)
 
         if total is not None and written < total:
             raise ValueError(

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import queue
+import time
 
 import parsel
 
@@ -459,6 +460,8 @@ class WalkMixin:
             "cache_file_info": cache_file_info,
             "hashes": hashes or {},
             "listed_size": file_size,
+            # For the log: how long it waited for a free slot
+            "queued_at": time.monotonic(),
         }
 
         self.events.file_queued()

@@ -13,6 +13,7 @@ and the helpers they share are in errors.py, files.py and web.py.
 """
 import logging
 import os
+import platform
 import queue
 import signal
 import sys
@@ -36,14 +37,16 @@ from .errors import (
     RepeatedMismatch,
     RunStopped,
 )
+from .cache import CACHE_FLUSH_SECONDS
 from .events import Listener
-from .files import _mount_hint, _remove_quietly, _write_fd
+from .files import _file_size, _mount_hint, _remove_quietly, _write_fd
 from .formatting import _human_duration, _human_size
 from .humble_site import HumbleSite, SiteError, UrlSigner
 from .selection import SelectionMixin
 from .transfer import TransferMixin
 from .walk import WalkMixin
-from .web import RETRY_STATUSES, SITE_HOST, USER_AGENT, _jar_from_header, _looks_like_cookie_header
+from .watch import Watch, timing
+from .web import DOWNLOAD_TIMEOUT, RETRY_STATUSES, SITE_HOST, USER_AGENT, _jar_from_header, _looks_like_cookie_header
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +140,9 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         # once more when the run ends, rather than after every file
         self._cache_dirty = False
         self._cache_written_at = 0.0
+        self._cache_stats = {"writes": 0, "total": 0.0, "longest": 0.0}
+        # Where the run's time goes, for the log file (see watch.py)
+        self.watch = Watch()
         self._thread_local = threading.local()
 
         # A 429 seen by any one worker pauses all of them: retrying per
@@ -350,6 +356,8 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
                 if self.dry_run is not True:
                     self._downloads_announced = True
                     self.events.downloads_started(self._gate.limit)
+                    self._log_run_settings()
+                    self.watch.start()
 
                 for order_id, order in self._all_orders():
                     if self._stop.is_set():
@@ -531,12 +539,14 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
         was once resumed, as after any dropped connection"""
         if not self._paused.is_set():
             self._paused.set()
+            self.watch.set_paused(True)
             logger.info("Paused")
             self.events.paused(True)
 
     def resume(self):
         if self._paused.is_set():
             self._paused.clear()
+            self.watch.set_paused(False)
             logger.info("Resumed")
             self.events.paused(False)
 
@@ -768,7 +778,33 @@ class DownloadLibrary(WalkMixin, SelectionMixin, TransferMixin, CacheMixin):
     def _announce_downloads_finished(self):
         if self._downloads_announced:
             self._downloads_announced = False
+            self.watch.stop()
+            self.watch.summary()
+            stats = self._cache_stats
+            if stats["writes"]:
+                timing.info(
+                    "The cache was saved {n} times, {total} in all, the longest "
+                    "{longest:.1f}s".format(
+                        n=stats["writes"], total=_human_duration(stats["total"]),
+                        longest=stats["longest"]))
             self.events.downloads_finished()
+
+    def _log_run_settings(self):
+        """What a run's timings depend on, at the top of its log file"""
+        timing.info(
+            "Timing log for this run: {jobs} at once{auto}, giving up on a "
+            "connection after {connect}s to connect or {read}s with no data, "
+            "{retries} retries; cache {size} with {n:,} entries, saved at most "
+            "every {flush:.0f}s; Python {py} on {system}".format(
+                jobs=self._gate.limit,
+                auto=" (-j auto)" if self._tuner is not None else "",
+                connect=DOWNLOAD_TIMEOUT[0], read=DOWNLOAD_TIMEOUT[1],
+                retries=self.retries,
+                size=_human_size(_file_size(self.cache_file)) if os.path.exists(self.cache_file) else "none yet",
+                n=len(self.cache_data), flush=CACHE_FLUSH_SECONDS,
+                py=platform.python_version(), system=platform.system() or sys.platform,
+            )
+        )
 
     def _worker(self):
         while True:

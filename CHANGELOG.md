@@ -52,6 +52,14 @@ The interface is new, and the engine underneath no longer draws anything itself.
   Abrams ComicArts bundle) download again: the url is looked up under the name as listed, and
   failing that under the bare name when only one file has it. They are still saved under the bare
   name. A file with no signed url is reported as that, not as "no answer from the server"
+- Downloads give up on a connection that has sent nothing for 60 seconds (30 to connect) and pick
+  up where they were. There was no timeout at all, so a connection that went quiet, after the
+  computer slept or the network changed, held its download and its slot for as long as the
+  operating system kept it alive: hours, overnight. Requests to Humble's site get a timeout too
+- The log file says where each run's time went: per file, the wait for a slot, connecting,
+  transferring, stalls with no data and finishing (including any wait on the cache); every
+  reconnection, with why and what the server answered; slow cache saves; throughput once a minute;
+  and when the computer was asleep, which is also shown on screen
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 
