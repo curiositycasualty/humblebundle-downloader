@@ -13,7 +13,6 @@ from .formatting import _human_size, plural, were
 from .humble_site import SignedUrl
 from .logs import to_log_file
 from .models import ASMJS, EXTERNAL, FILE, Order
-from .platform_folders import folder_for
 
 # Under the engine's name, as before the split, so anything filtering
 # hbd's log by logger still sees all of it
@@ -76,8 +75,18 @@ class WalkMixin:
         self._current_bundle = bundle_title
         logger.info("Checking bundle: " + str(bundle_title))
         self.events.bundle_started(bundle_title)
-        for product in order.products:
-            self._process_product(order.id, bundle_title, product)
+        # Where each file goes is settled for the whole bundle first:
+        # items can share a name (a game and its soundtrack), and a file
+        # can be listed under more than one platform
+        plan = self._plan_layout(order.products)
+        try:
+            for product in order.products:
+                self._process_product(order.id, bundle_title, product, plan)
+        finally:
+            # What is left of each item in the other layout: older
+            # versions, formats not chosen this run
+            for product_title in plan.titles:
+                self._sweep_product(bundle_title, product_title, plan)
 
     def _skip_order(self, order_id, reason):
         """One unusable order must not take the whole run down with it"""
@@ -104,42 +113,43 @@ class WalkMixin:
             os.rename(local_filename, new_name)
             logger.info(f"Renamed older file to {new_name}")
 
-    def _process_product(self, order_id, bundle_title, product):
+    def _process_product(self, order_id, bundle_title, product, plan):
         product_title = _clean_name(product.title)
-        try:
-            for download in product.downloads:
-                self._process_platform_download(order_id, bundle_title, product_title, download)
-        finally:
-            # What is left of the product in the other layout: older
-            # versions, formats not chosen this run
-            self._sweep_product(bundle_title, product_title, product)
+        for download in product.downloads:
+            self._process_platform_download(order_id, bundle_title, product_title, download, plan)
 
-    def _process_platform_download(self, order_id, bundle_title, product_title, download):
+    def _process_platform_download(self, order_id, bundle_title, product_title, download, plan):
         if not self._should_download_platform(download.platform):
             self._log_skip(
                 f"Skipping {download.platform} for {product_title}"
             )
             return
 
-        # Under its platform's folder, with --by-platform
-        root = self.library_path
-        if self.by_platform:
-            root = os.path.join(root, folder_for(download.platform))
-        # As spelled on disk, when it is there under another
-        # Unicode form of its name
-        product_folder = _on_disk(self.library_path, os.path.join(
-            root, bundle_title, product_title
-        ))
-        if self.downloads:
-            try:
-                os.makedirs(product_folder)
-            except OSError:
-                pass
+        folders = {}
+
+        def folder_for_entry(entry):
+            """The item's folder under the root the plan gives the file:
+            its platform's folder with --by-platform, as spelled on disk"""
+            root = plan.root_for(product_title, entry, download.platform)
+            if root not in folders:
+                folder = _on_disk(self.library_path, os.path.join(
+                    root, bundle_title, product_title
+                ))
+                if self.downloads:
+                    try:
+                        os.makedirs(folder)
+                    except OSError:
+                        # Already there, or not makeable: the file's own
+                        # attempt says which, with the full path
+                        pass
+                folders[root] = folder
+            return folders[root]
 
         for entry in self._select_by_format(
             download.files, product_title, download.platform
         ):
             try:
+                product_folder = folder_for_entry(entry)
                 if entry.kind == FILE:
                     self._process_file(order_id, product_folder, entry)
                 elif entry.kind == ASMJS:

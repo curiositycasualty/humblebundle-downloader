@@ -109,6 +109,11 @@ The interface is new, and the engine underneath no longer draws anything itself.
   or kept in the run log only when there would be too much of it for the screen
 - Dry runs keep a log too, named `dry-run-<date>.log` and kept apart, so they never push out a
   real run's log
+- Files no longer move back and forth between platform folders on every run. Each bundle's layout
+  is worked out before any file is placed: a file Humble lists under several platforms goes to the
+  first of Books, Audio, Video and Software, and two items with one name (a game and its
+  soundtrack) no longer sweep each other's files away. `--reorganize` checks the disk rather than
+  trusting the cache's record of where a file is
 - New dependencies: rich and textual (and tomli on Python 3.10)
 
 

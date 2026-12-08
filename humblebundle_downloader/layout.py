@@ -13,8 +13,9 @@ bundle's or item's name, and nothing is overwritten.
 """
 import logging
 import os
+import unicodedata
 
-from .files import _on_disk, _remove_quietly
+from .files import _clean_name, _on_disk, _remove_quietly
 from .formatting import plural, were
 from .logs import to_log_file
 from .platform_folders import FOLDERS, folder_for, same_path, without_platform_folder
@@ -23,6 +24,68 @@ logger = logging.getLogger("humblebundle_downloader.download_library")
 # Each file moved or removed, in full
 moves = to_log_file("moves")
 timing = to_log_file("timing")
+
+
+def _nfc(name):
+    return unicodedata.normalize("NFC", name)
+
+
+class LayoutPlan:
+    """Where each file of one bundle goes, worked out from all its items
+    at once.
+
+    A file goes under the folder for its platform (with --by-platform),
+    but Humble can list one file under several platforms, and two items
+    of a bundle can have the same name, so share a folder (FTL the game
+    and FTL's soundtrack). Placing item by item, each would pull the
+    shared files its own way, and every run would move them back and
+    forth. Here each file has one home: the first of Books, Audio,
+    Video, Software among the platforms listing it.
+
+    root_for: the root a listed file goes under
+    targets: per item name, each root its files go under, with the
+        extensions of the files going there (for _sweep_target)
+    listed: per item name, the names of the files listed for it
+    titles: the item names, in order
+    """
+
+    def __init__(self, library_path, by_platform, products):
+        self.library_path = library_path
+        self.by_platform = by_platform
+        self.homes = {}
+        self.targets = {}
+        self.listed = {}
+        self.titles = []
+        for product in products:
+            title = _clean_name(product.title)
+            if title not in self.titles:
+                self.titles.append(title)
+            for download in product.downloads:
+                folder = folder_for(download.platform)
+                for entry in download.files:
+                    name = getattr(entry, "filename", None)
+                    if not name:
+                        continue
+                    key = (title, _nfc(name))
+                    known = self.homes.get(key)
+                    if known is None or FOLDERS.index(folder) < FOLDERS.index(known):
+                        self.homes[key] = folder
+        for (title, name), folder in self.homes.items():
+            self.listed.setdefault(title, set()).add(name)
+            exts = self.targets.setdefault(title, {}).setdefault(self._root(folder), set())
+            if "." in name:
+                exts.add(name.rsplit(".", 1)[-1].lower())
+
+    def _root(self, folder):
+        return os.path.join(self.library_path, folder) if self.by_platform else self.library_path
+
+    def home_root(self, title, name):
+        return self._root(self.homes[(title, _nfc(name))])
+
+    def root_for(self, title, entry, platform):
+        name = getattr(entry, "filename", None)
+        folder = self.homes.get((title, _nfc(name))) if name else None
+        return self._root(folder or folder_for(platform))
 
 
 class LayoutMixin:
@@ -42,8 +105,10 @@ class LayoutMixin:
         """
         rel = self._library_relpath(local_file)
         recorded = cache_file_info.get("path")
-        if recorded and same_path(recorded, rel):
-            # Where the cache says it is already: no disk access needed
+        if recorded and same_path(recorded, rel) and not self.reorganize:
+            # Where the cache says it is already: no disk access needed.
+            # --reorganize looks anyway: files moved by hand, or by an
+            # older hbd, are not where the cache says
             return False
         if os.path.lexists(local_file) or os.path.lexists(local_file + ".part"):
             return False
@@ -85,26 +150,25 @@ class LayoutMixin:
             return True
         return False
 
-    def _sweep_product(self, bundle_title, product_title, product):
-        """Move what is left of a product's folder in the other layout
-        to where its files went: older versions --update kept, formats
-        --prefer-format passed over, anything else in it. A product split
+    def _plan_layout(self, products):
+        """Where every file of a bundle goes, settled before any is
+        placed (see LayoutPlan)"""
+        return LayoutPlan(self.library_path, self.by_platform, products)
+
+    def _sweep_product(self, bundle_title, product_title, plan):
+        """Move what is left of an item's folder in the other layout to
+        where its files went: older versions --update kept, formats
+        --prefer-format passed over, anything else in it. An item split
         between platform folders (a book with its audiobook) has each
         leftover go where files of its extension went, and one that
-        matches none of them stays. Nothing is overwritten
+        matches none of them stays. A file the bundle lists (a format
+        not chosen this run, say) goes to its home in the plan, the same
+        place _relocate would put it. Nothing is overwritten
         """
-        targets = {}
-        for download in product.downloads:
-            root = self.library_path
-            if self.by_platform:
-                root = os.path.join(root, folder_for(download.platform))
-            exts = targets.setdefault(root, set())
-            for entry in download.files:
-                name = getattr(entry, "filename", None) or ""
-                if "." in name:
-                    exts.add(name.rsplit(".", 1)[-1].lower())
+        targets = plan.targets.get(product_title)
         if not targets or not (self.by_platform or self._platform_folders_present()):
             return
+        listed = plan.listed.get(product_title, set())
         rest = os.path.join(bundle_title, product_title)
         roots = [self.library_path] + [
             os.path.join(self.library_path, folder) for folder in self._platform_folders_present()]
@@ -122,7 +186,10 @@ class LayoutMixin:
                     source = os.path.join(here, name)
                     if source in self._would_move:
                         continue
-                    target_root = self._sweep_target(targets, name)
+                    if _nfc(name) in listed and here == old:
+                        target_root = plan.home_root(product_title, name)
+                    else:
+                        target_root = self._sweep_target(targets, name)
                     if target_root is None:
                         continue
                     target = os.path.join(

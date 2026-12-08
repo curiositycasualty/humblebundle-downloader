@@ -1708,3 +1708,68 @@ def test_emptied_folders_removed_after_moves_are_logged(tmp_path, caplog):
     lines = in_log_file_only(caplog)
     assert f"Removed the emptied folder {lib / 'Mixed Bundle' / 'Comic'}" in lines
     assert f"Removed the emptied folder {lib / 'Mixed Bundle'}" in lines
+
+
+SAME_NAME_BODIES = {"ftl.exe": b"game " * 40, "ost.zip": b"music " * 40,
+                    "breakneck.pdf": b"book " * 40}
+
+
+def same_name_fake():
+    return FakeHumble(*same_name_items(), bodies=SAME_NAME_BODIES)
+
+
+def same_name_items():
+    """FTL the game and FTL's soundtrack: two items with one name, so one
+    folder. And a book Humble lists under two platforms"""
+    entries = [
+        entry("e1", "b1", "FTL", "Justice Bundle"),
+        entry("e2", "b1", "FTL", "Justice Bundle"),
+        entry("e3", "b1", "Breakneck", "Justice Bundle"),
+    ]
+    pages = {"/home/library/b1": bundle_page(
+        "b1", "Justice Bundle",
+        entitlement("e1", "FTL", download("k-game", "windows", real_struct("ftl.exe", b"game " * 40))),
+        entitlement("e2", "FTL", download("k-ost", "audio", real_struct("ost.zip", b"music " * 40))),
+        entitlement("e3", "Breakneck",
+                    download("k-book", "ebook", real_struct("breakneck.pdf", b"book " * 40)),
+                    download("k-other", "windows", real_struct("breakneck.pdf", b"book " * 40))),
+    )}
+    return entries, pages
+
+
+def test_items_sharing_a_folder_settle_and_stay_put(tmp_path):
+    # From a library in the old layout, then run after run
+    library(tmp_path, same_name_fake(), jobs=1).start()
+    lib = tmp_path / "lib"
+    settled = [
+        "Audio/Justice Bundle/FTL/ost.zip",
+        "Books/Justice Bundle/Breakneck/breakneck.pdf",
+        "Software/Justice Bundle/FTL/ftl.exe",
+    ]
+    first = library(tmp_path, same_name_fake(), jobs=1, by_platform=True)
+    first.start()
+    assert files_under(lib) == settled
+    for _ in range(2):
+        again = library(tmp_path, same_name_fake(), jobs=1, by_platform=True)
+        again.start()
+        assert again.relocated_count == 0, "nothing should move once settled"
+        assert files_under(lib) == settled
+
+
+def test_a_tangled_library_is_untangled(tmp_path):
+    # As the bug left it: each file in the other item's folder
+    library(tmp_path, same_name_fake(), jobs=1, by_platform=True).start()
+    lib = tmp_path / "lib"
+    (lib / "Audio" / "Justice Bundle" / "FTL" / "ost.zip").rename(
+        lib / "Software" / "Justice Bundle" / "FTL" / "ost.zip")
+    (lib / "Books" / "Justice Bundle" / "Breakneck").rename(lib / "Software" / "Justice Bundle" / "Breakneck")
+    fix = library(tmp_path, same_name_fake(), jobs=1, by_platform=True, reorganize=True)
+    fix.start()
+    assert files_under(lib) == [
+        "Audio/Justice Bundle/FTL/ost.zip",
+        "Books/Justice Bundle/Breakneck/breakneck.pdf",
+        "Software/Justice Bundle/FTL/ftl.exe",
+    ]
+    again = library(tmp_path, same_name_fake(), jobs=1, by_platform=True, reorganize=True)
+    again.start()
+    assert again.relocated_count == 0
