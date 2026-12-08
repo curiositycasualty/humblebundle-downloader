@@ -1,642 +1,920 @@
-import os
-import sys
-import json
-import time
-import parsel
-import logging
-import datetime
-import requests
+"""DownloadLibrary: one run over a Humble library.
+
+This module holds the run's lifecycle: setting up, the download workers,
+-j auto, stopping, and the summary at the end. The rest of the class is
+in mixins, one per concern:
+
+- walk.py: going through the library bundle by bundle
+- selection.py: which files are wanted
+- transfer.py: downloading one file, resuming and checking it
+- cache.py: .cache.json
+
+and the helpers they share are in errors.py, files.py and web.py.
+"""
+import dataclasses
 import http.cookiejar
+import itertools
+import logging
+import os
+import platform
+import queue
+import signal
+import sys
+import threading
+import time
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+from . import auto_jobs
+from .auto_jobs import JobGate, JobTuner
+from .cache import CACHE_FLUSH_SECONDS, CacheMixin
+from .errors import (
+    FAILED_EXIT_CODE,
+    INTERRUPT_EXIT_CODE,
+    ChecksumMismatch,
+    Interrupted,
+    LibraryPathError,
+    RepeatedMismatch,
+    RunStopped,
+)
+from .events import Listener
+from .files import _file_size, _mount_hint, _remove_quietly, _write_fd
+from .formatting import _human_duration, _human_size, plural, were
+from .humble_site import HumbleSite, SiteError, UrlSigner
+from .layout import LayoutMixin
+from .platform_folders import FOLDERS
+from .selection import SelectionMixin
+from .settings import Settings
+from .transfer import TransferMixin
+from .walk import WalkMixin
+from .watch import Watch, timing
+from .web import (
+    DOWNLOAD_TIMEOUT,
+    RETRY_STATUSES,
+    SITE_HOST,
+    USER_AGENT,
+    _jar_from_header,
+    _looks_like_cookie_header,
+)
 
 logger = logging.getLogger(__name__)
 
+# What embedding code imports from here. The errors live in errors.py
+# now, and stay importable from here as they always were
+__all__ = [
+    "DownloadLibrary",
+    "ChecksumMismatch",
+    "FAILED_EXIT_CODE",
+    "INTERRUPT_EXIT_CODE",
+    "Interrupted",
+    "LibraryPathError",
+    "RepeatedMismatch",
+    "RunStopped",
+]
 
-def _clean_name(dirty_str):
-    allowed_chars = (" ", "_", ".", "-", "[", "]")
-    clean = []
-    for c in dirty_str.replace("+", "_").replace(":", " -"):
-        if c.isalpha() or c.isdigit() or c in allowed_chars:
-            clean.append(c)
-
-    return "".join(clean).strip().rstrip(".")
+# How many failed files the end of a run names, before "and N more"
+FAILURES_LISTED = 20
+# How long a first Ctrl-C waits for transfers to wind themselves up.
+# Ordinary transfers stop at their next chunk, well inside a second, so
+# this is only ever spent on one stuck somewhere it cannot notice
+SHUTDOWN_GRACE = 300
 
 
-class DownloadLibrary:
-    def __init__(
-        self,
-        library_path,
-        cookie_path=None,
-        cookie_auth=None,
-        progress_bar=False,
-        ext_include=None,
-        ext_exclude=None,
-        platform_include=None,
-        purchase_keys=None,
-        trove=False,
-        update=False,
-    ):
+class DownloadLibrary(WalkMixin, LayoutMixin, SelectionMixin, TransferMixin, CacheMixin):
+    def __init__(self, library_path, settings=None, listener=None, **options):
+        """library_path, and what the run is asked to do: a Settings, or
+        its fields as keyword arguments (see settings.py)"""
+        if settings is None:
+            settings = Settings(**options)
+        elif options:
+            raise TypeError("give a Settings or options, not both")
+        self.settings = settings
+        # Each option is read as self.<name> throughout the engine
+        for option in dataclasses.fields(settings):
+            setattr(self, option.name, getattr(settings, option.name))
         self.library_path = library_path
-        self.progress_bar = progress_bar
-        self.ext_include = (
-            [] if ext_include is None else list(map(str.lower, ext_include))
+        # With jobs "auto", a gate lets the number the tuner has settled
+        # on download at once
+        self._gate = JobGate(auto_jobs.START if self.auto_jobs else self.jobs)
+        self._tuner = JobTuner() if self.auto_jobs else None
+        self._tuner_thread = None
+        self._tuner_stop = threading.Event()
+        # Set once the walk has queued everything: a worker that finds
+        # the queue empty after that is done. Not left to the sentinels
+        # alone, which cannot be delivered into a full queue
+        self._no_more_jobs = threading.Event()
+        self._walk_done = False
+        # Every byte any worker writes, for the tuner to measure with
+        self._bytes_moved = 0
+        # Downloaded, failed its checksum and fetched again
+        self._bytes_discarded = 0
+        self._bytes_lock = threading.Lock()
+        # Part files being re-read before carrying on: name -> (read, size)
+        self._rereading = {}
+        # Ties between files of one size go to the first queued
+        self._job_seq = itertools.count()
+        # Read from the module default when not given, so it stays one
+        # place to change for anyone embedding this
+        self.shutdown_grace = max(
+            0.0,
+            float(SHUTDOWN_GRACE if self.shutdown_grace is None else self.shutdown_grace),
         )
-        self.ext_exclude = (
-            [] if ext_exclude is None else list(map(str.lower, ext_exclude))
-        )
+        # Whoever is showing the run. The engine only ever tells it what
+        # happened (see events.py); how that looks is up to it
+        self.events = listener if listener is not None else Listener()
 
-        if platform_include is None or "all" in platform_include:
-            # if 'all', then do not need to use this check
-            platform_include = []
-        self.platform_include = list(map(str.lower, platform_include))
+        self._queue = None
+        self._workers = []
+        self._downloads_announced = False
+        self._stop = threading.Event()
+        self._paused = threading.Event()
+        # Only ever waited on, for a short sleep that a stop can cut off
+        self._paused_wake = threading.Event()
+        self._skipping = set()
+        self._cache_lock = threading.Lock()
+        # The cache is written at most every CACHE_FLUSH_SECONDS, and
+        # once more when the run ends, rather than after every file
+        self._cache_dirty = False
+        self._cache_written_at = 0.0
+        self._cache_stats = {"writes": 0, "total": 0.0, "longest": 0.0}
+        # Where the run's time goes, for the log file (see watch.py)
+        self.watch = Watch()
+        self.watch.describe_idle = self._describe_idle
+        self._thread_local = threading.local()
 
-        self.purchase_keys = purchase_keys
-        self.trove = trove
-        self.update = update
+        # A 429 seen by any one worker pauses all of them: retrying per
+        # request just means the other workers keep hammering while one
+        # of them politely backs off
+        self._cooldown_until = 0.0
+        self._cooldown_lock = threading.Lock()
+        self._throttled_count = 0
 
-        self.session = requests.Session()
+        self._notice_lock = threading.Lock()
+        self._range_unsupported = False
+        # Set by a worker when something has gone wrong that every
+        # remaining file would hit too, so the run stops rather than
+        # repeating the same error once per file
+        self._fatal = None
+
+        # Destinations already handed out this run. A repeated purchase
+        # key would otherwise queue the same file twice, and in parallel
+        # that means two workers writing one .part at the same time
+        self._claimed = set()
+        self._claim_lock = threading.Lock()
+
+        # (path, size before, size now, "downloaded" or "kept") for every
+        # file much smaller than it was, for the end of the run
+        self.smaller_files = []
+        self._checksum_header_done = False
+
+        # Tally of everything a real run would fetch, filled in by
+        # _record_pending_download on a dry run
+        self.pending_downloads = []
+        self.unexpanded_asmjs = 0
+        self.skipped_orders = []
+        self._current_bundle = ""
+        # Files already on disk at the expected size that the cache did
+        # not know about, which is every file after the site rebuild:
+        # bundles are keyed by new ids, so no old cache entry matches
+        self.adopted_count = 0
+        # Files moved into (or out of) platform folders, for --by-platform
+        self.relocated_count = 0
+        if self.reorganize:
+            # Nothing is meant to download, so "nothing has downloaded
+            # for a minute" says nothing
+            self.watch.describe_idle = None
+        self._platform_folders = None
+        # Dry runs: files already counted as to be moved
+        self._would_move = set()
+        # Files Humble has replaced without updating its listing
+        self.stale_listings = 0
+        # (path, why) for every file this run gave up on, so the run can
+        # say which, and exit non-zero rather than look like a success
+        self.failed_files = []
+
+        # The library as the rebuilt website presents it. Built in
+        # start(), once the session has its cookies
+        self.site = None
+        self._signer = None
+
+        self.session = self._configure_session(requests.Session())
+        cookie_path, cookie_auth = self.cookie_path, self.cookie_auth
         if cookie_path:
             try:
                 cookie_jar = http.cookiejar.MozillaCookieJar(cookie_path)
-                cookie_jar.load()
+                # Session cookies, which is what a sign in usually is,
+                # are exported with no expiry or an expiry of 0. By
+                # default the first are discarded and the second count
+                # as expired, so the cookie that matters never loads.
+                # A cookie that really is stale is just refused upstream
+                cookie_jar.load(ignore_discard=True, ignore_expires=True)
                 self.session.cookies = cookie_jar
             except http.cookiejar.LoadError:
                 # Still support the original cookie method
                 with open(cookie_path, "r") as f:
-                    self.session.headers.update({"cookie": f.read().strip()})
+                    _jar_from_header(self.session.cookies, f.read().strip())
         elif cookie_auth:
-            self.session.headers.update(
-                {"cookie": "_simpleauth_sess={}".format(cookie_auth)}
-            )
+            if _looks_like_cookie_header(cookie_auth):
+                # A whole cookie header, name=value pairs and all, which
+                # is how a cookie other than _simpleauth_sess gets in
+                _jar_from_header(self.session.cookies, cookie_auth.strip())
+            else:
+                self.session.cookies.set(
+                    "_simpleauth_sess", cookie_auth.strip(), domain=SITE_HOST
+                )
 
-    def start(self):
-        self.cache_file = os.path.join(self.library_path, ".cache.json")
-        self.cache_data = self._load_cache_data(self.cache_file)
-        self.purchase_keys = (
-            self.purchase_keys if self.purchase_keys else self._get_purchase_keys()
-        )
+    def _can_write(self, path):
+        """Actually write something, rather than ask about permissions.
 
-        if self.trove is True:
-            logger.info("Only checking the Humble Trove...")
-            for product in self._get_trove_products():
-                title = _clean_name(product["human-name"])
-                self._process_trove_product(title, product)
-        else:
-            for order_id in self.purchase_keys:
-                self._process_order_id(order_id)
-
-    def _get_trove_download_url(self, machine_name, web_name):
+        os.access answers from the posix bits, which network shares,
+        read only mounts and macOS access controls can all disagree with
+        """
+        probe = os.path.join(path, ".hbd-write-check")
         try:
-            sign_r = self.session.post(
-                "https://www.humblebundle.com/api/v1/user/download/sign",
-                data={
-                    "machine_name": machine_name,
-                    "filename": web_name,
-                },
+            with open(probe, "w"):
+                pass
+        except OSError:
+            return False
+        finally:
+            _remove_quietly(probe)
+        return True
+
+    def _check_library_path(self):
+        """Confirm the library is usable before going near the network.
+
+        Without this the first sign of trouble is an error from a worker
+        thread, a few hundred files into a run, repeated once per file.
+        """
+        path = self.library_path
+        shown = os.path.abspath(path)
+
+        if os.path.exists(path) and not os.path.isdir(path):
+            raise LibraryPathError(
+                f"Library path is not a folder: {shown}"
             )
-        except Exception:
-            logger.error(
-                "Failed to get download url for trove product {title}".format(
-                    title=web_name
+
+        if not os.path.isdir(path):
+            if self.dry_run:
+                # A dry run writes nothing, so this is worth saying but
+                # not worth stopping for
+                logger.warning(
+                    f"Library path does not exist yet: {shown}"
                 )
-            )
-            return None
-
-        logger.debug("Signed url response {sign_r}".format(sign_r=sign_r))
-        if sign_r.json().get("_errors") == "Unauthorized":
-            logger.critical("Your account does not have access to the Trove")
-            sys.exit()
-        signed_url = sign_r.json()["signed_url"]
-        logger.debug("Signed url {signed_url}".format(signed_url=signed_url))
-        return signed_url
-
-    def _process_trove_product(self, title, product):
-        for platform, download in product["downloads"].items():
-            # Sometimes the name has a dir in it
-            # Example is "Broken Sword 5 - the Serpent's Curse"
-            # Only the windows file has a dir like
-            # "revolutionsoftware/BS5_v2.2.1-win32.zip"
-            if self._should_download_platform(platform) is False:
-                logger.info(
-                    "Skipping {platform} for {product_title}".format(
-                        platform=platform, product_title=title
-                    )
-                )
-                continue
-
-            web_name = download["url"]["web"].split("/")[-1]
-            if self._should_download_file_by_ext_and_log(web_name) is False:
-                continue
-
-            cache_file_key = "trove:{name}".format(name=web_name)
-            file_info = {
-                "uploaded_at": (
-                    download.get("uploaded_at")
-                    or download.get("timestamp")
-                    or product.get("date_added", "0")
-                ),
-                "md5": download.get("md5", "UNKNOWN_MD5"),
-            }
-            cache_file_info = self.cache_data.get(cache_file_key, {})
-
-            if cache_file_info != {} and self.update is not True:
-                # Do not care about checking for updates at this time
-                continue
-
-            if file_info["uploaded_at"] != cache_file_info.get(
-                "uploaded_at"
-            ) and file_info["md5"] != cache_file_info.get("md5"):
-                product_folder = os.path.join(self.library_path, "Humble Trove", title)
-                # Create directory to save the files to
-                try:
-                    os.makedirs(product_folder)
-                except OSError:
-                    pass
-                local_filename = os.path.join(
-                    product_folder,
-                    web_name,
-                )
-                signed_url = self._get_trove_download_url(
-                    download["machine_name"],
-                    web_name,
-                )
-                if signed_url is None:
-                    # Failed to get signed url. Error logged in fn
-                    continue
-
-                try:
-                    product_r = self.session.get(signed_url, stream=True)
-                except Exception:
-                    logger.error(
-                        "Failed to get trove product {title}".format(title=web_name)
-                    )
-                    continue
-
-                if "uploaded_at" in cache_file_info:
-                    uploaded_at = time.strftime(
-                        "%Y-%m-%d", time.localtime(int(cache_file_info["uploaded_at"]))
-                    )
-                else:
-                    uploaded_at = None
-
-                self._process_download(
-                    product_r,
-                    cache_file_key,
-                    file_info,
-                    local_filename,
-                    rename_str=uploaded_at,
-                )
-
-    def _get_trove_products(self):
-        trove_products = []
-        idx = 0
-        trove_base_url = "https://www.humblebundle.com/client/catalog?index={idx}"
-        while True:
-            logger.debug(
-                "Collecting trove product data from api pg:{idx} ...".format(idx=idx)
-            )
-            trove_page_url = trove_base_url.format(idx=idx)
+                return
             try:
-                trove_r = self.session.get(trove_page_url)
-            except Exception:
-                logger.error("Failed to get products from Humble Trove")
-                return []
-
-            page_content = trove_r.json()
-
-            if len(page_content) == 0:
-                break
-
-            trove_products.extend(page_content)
-            idx += 1
-
-        return trove_products
-
-    def _process_order_id(self, order_id):
-        order_url = "https://www.humblebundle.com/api/v1/order/{order_id}?all_tpkds=true".format(
-            order_id=order_id
-        )
-        try:
-            order_r = self.session.get(
-                order_url,
-                headers={
-                    "content-type": "application/json",
-                    "content-encoding": "gzip",
-                },
-            )
-        except Exception:
-            logger.error("Failed to get order key {order_id}".format(order_id=order_id))
+                os.makedirs(path, exist_ok=True)
+            except OSError as error:
+                raise LibraryPathError(
+                    self._path_problem(shown, error.strerror or error)
+                ) from error
+            logger.info(f"Created library folder {shown}")
             return
 
-        logger.debug("Order request: {order_r}".format(order_r=order_r))
-        order = order_r.json()
-        bundle_title = _clean_name(order["product"]["human_name"])
-        logger.info("Checking bundle: " + str(bundle_title))
-        for product in order["subproducts"]:
-            self._process_product(order_id, bundle_title, product)
-
-    def _rename_old_file(self, local_filename, append_str):
-        # Check if older file exists, if so rename
-        if os.path.isfile(local_filename) is True:
-            filename_parts = local_filename.rsplit(".", 1)
-            new_name = "{name}_{append_str}.{ext}".format(
-                name=filename_parts[0], append_str=append_str, ext=filename_parts[1]
+        if not self.dry_run and not self._can_write(path):
+            raise LibraryPathError(
+                self._path_problem(shown, "cannot write to it")
             )
-            os.rename(local_filename, new_name)
-            logger.info("Renamed older file to {new_name}".format(new_name=new_name))
 
-    def _process_product(self, order_id, bundle_title, product):
-        product_title = _clean_name(product["human_name"])
-        # Get all types of download for a product
-        for download_type in product["downloads"]:
-            if self._should_download_platform(download_type["platform"]) is False:
-                logger.info(
-                    "Skipping {platform} for {product_title}".format(
-                        platform=download_type["platform"], product_title=product_title
-                    )
+    @staticmethod
+    def _path_problem(shown, reason):
+        message = f"Cannot use library path {shown}: {reason}"
+        hint = _mount_hint(shown)
+        if hint:
+            message += f" ({hint})"
+        return message
+
+    def start(self):
+        began = time.monotonic()
+        # The thread running the walk uses self.session; every other
+        # thread gets one of its own (see _session)
+        self._owner = threading.current_thread()
+        try:
+            self._run()
+        finally:
+            self._close_size_pool()
+            # Last, however the run ended: finished, failed or interrupted
+            self._log_runtime(time.monotonic() - began)
+
+    def _log_runtime(self, seconds):
+        line = f"Took {_human_duration(seconds)}"
+        moved = self._bytes_moved
+        if moved:
+            line += f", downloading {_human_size(moved)}"
+            if seconds >= 1:
+                line += f" at {_human_size(moved / seconds)}/s on average"
+        if self._bytes_discarded:
+            line += "; {0} that failed a checksum was thrown away and downloaded again".format(
+                _human_size(self._bytes_discarded))
+        logger.info(line)
+
+    def _run(self):
+        self._check_library_path()
+
+        self.cache_file = os.path.join(self.library_path, ".cache.json")
+        if self.reset_cache:
+            self.cache_data = self._reset_cache(self.cache_file)
+        else:
+            self.cache_data = self._load_cache_data(self.cache_file)
+        if self.purchase_keys:
+            self.purchase_keys = self._dedupe_keys(self.purchase_keys)
+
+        if self.site is None:
+            self.site = HumbleSite(
+                self.session, session_factory=lambda: self._new_session()
+            )
+        if self._signer is None:
+            self._signer = UrlSigner(self.site)
+
+        previous_handler = self._install_interrupt_handler()
+        try:
+            # One handler for the whole run, not just the walk: a Ctrl-C
+            # is at least as likely to land while waiting on the workers
+            # as during traversal, and it has to be caught either way
+            try:
+                self._start_workers()
+                if not self.dry_run:
+                    self._downloads_announced = True
+                    self.events.downloads_started(self._gate.limit)
+                    self._log_run_settings()
+                    self.watch.start()
+
+                for order_id, order in self._all_orders():
+                    if self._stop.is_set():
+                        # Interrupted, or something a worker found that
+                        # the rest of the run would hit too
+                        break
+                    self._process_order(order_id, order)
+
+                # Everything is queued, so the totals have a real
+                # denominator now and can show a bar
+                self.events.traversal_finished()
+                self._walk_done = True
+
+                # A stop asked for from outside gets the same bounded
+                # wait as a Ctrl-C: transfers stop at their next chunk,
+                # and one that will not is left behind
+                self._stop_workers(
+                    timeout=self.shutdown_grace if self._stop.is_set() else None
                 )
+
+                if isinstance(self._fatal, Exception):
+                    raise self._fatal
+                if self._fatal:
+                    raise LibraryPathError(self._fatal)
+
+                if self._stop.is_set():
+                    # Asked to stop from outside, or a sequential transfer
+                    # was interrupted
+                    logger.warning("Stopped, nothing further was downloaded")
+                    raise RunStopped()
+            except SiteError:
+                # Reading the library failed partway, usually an expired
+                # cookie. Downloads in flight get to finish their chunk
+                self._stop.set()
+                self._stop_workers(timeout=self.shutdown_grace)
+                raise
+            except KeyboardInterrupt:
+                self._stop.set()
+                # Bounded: transfers check the stop flag between chunks,
+                # so this is quick, and anything that will not stop gets
+                # left behind rather than holding the run open
+                self._stop_workers(timeout=self.shutdown_grace)
+                logger.warning("Interrupted, nothing further was downloaded")
+                raise RunStopped() from None
+        finally:
+            # However the run ends, what it learned is kept
+            try:
+                self._flush_cache()
+            except Exception as error:
+                logger.error(f"Could not save the cache: {error}")
+            self._restore_interrupt_handler(previous_handler)
+
+        self.events.run_ending()
+        if self.dry_run and not self.reorganize:
+            # What a real run would have downloaded
+            self._log_dry_run_summary()
+
+        if self._tuner is not None and self._tuner.best:
+            rate, limit = self._tuner.best
+            logger.info(
+                f"Finished at {self._gate.limit} downloads at once. The fastest seen was "
+                f"{_human_size(rate)}/s, with {limit}: -j {limit} is a good fixed "
+                "setting for this connection"
+            )
+
+        if self.failed_files:
+            logger.error(
+                "{files} could not be downloaded, and will be tried "
+                "again next run:".format(files=plural(len(self.failed_files), "file"))
+            )
+            for local_file, reason in self.failed_files[:FAILURES_LISTED]:
+                logger.error(
+                    f"  {os.path.relpath(local_file, self.library_path)} ({reason})"
+                )
+            if len(self.failed_files) > FAILURES_LISTED:
+                logger.error(
+                    f"  ...and {len(self.failed_files) - FAILURES_LISTED} more"
+                )
+
+        self._report_smaller()
+
+        if self.stale_listings:
+            logger.warning(
+                "{files} {were} a different version from the one Humble "
+                "lists, so did not match its checksums, and {were} kept, with "
+                "{its} own checksums recorded in the cache".format(
+                    files=plural(self.stale_listings, "file"),
+                    were=were(self.stale_listings),
+                    its="its" if self.stale_listings == 1 else "their",
+                )
+            )
+
+        if self.reorganize:
+            self._report_left_behind()
+        if self.reorganize and not self.relocated_count:
+            logger.info(
+                "Nothing to move: every file on disk is already where "
+                f"--by-platform {'on' if self.by_platform else 'off'} puts it"
+            )
+        if self.relocated_count:
+            logger.info(
+                "{files} {verb} {how} the {folders} folders, as "
+                "--by-platform is {state}{listed}".format(
+                    listed="" if self.dry_run else ". Each is listed in this run's log",
+                    files=plural(self.relocated_count, "file"),
+                    verb="would be moved" if self.dry_run else were(self.relocated_count) + " moved",
+                    how="into" if self.by_platform else "out of",
+                    folders=", ".join(FOLDERS),
+                    state="on" if self.by_platform else "off",
+                )
+            )
+
+        if self.adopted_count:
+            logger.info(
+                "{files} {were} already on disk at the right size, so "
+                "recorded in the cache rather than downloaded again".format(
+                    files=plural(self.adopted_count, "file"), were=were(self.adopted_count))
+            )
+
+        if self._throttled_count:
+            logger.warning(
+                f"Throttled {plural(self._throttled_count, 'time')} during this run. Lower --jobs "
+                "if it keeps happening"
+            )
+
+        if self.skipped_orders:
+            logger.warning(
+                "{orders} {were} skipped and nothing from {them} was "
+                "checked: {keys}".format(
+                    orders=plural(len(self.skipped_orders), "order"),
+                    were=were(len(self.skipped_orders)),
+                    them="it" if len(self.skipped_orders) == 1 else "them",
+                    keys=" ".join(self.skipped_orders),
+                )
+            )
+
+    def _hard_exit(self):
+        """Leave now, without waiting on anything that might be stuck.
+
+        os._exit skips interpreter shutdown, which is the point: nothing
+        it would wait for can keep us here. Part files are left where
+        they are and the next run truncates them.
+        """
+        try:
+            self._flush_cache(wait=2)
+        except Exception:
+            pass
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:
+                pass
+        os._exit(INTERRUPT_EXIT_CODE)
+
+    def request_stop(self):
+        """Stop as tidily as a first Ctrl-C does: start nothing new, let
+        transfers in flight stop at their next chunk, keep their part
+        files to resume from, and save the cache. Safe from any thread.
+        start() then raises RunStopped"""
+        if self._stop.is_set():
+            return
+        self._stop.set()
+        self.events.stopping()
+        logger.warning("Stopping. Waiting for downloads in flight")
+
+    # -- live controls, for the interface -----------------------------
+
+    def set_jobs(self, limit):
+        """Download `limit` files at once from now on, starting more
+        workers if there are not enough. Taking over from -j auto stops
+        it changing the number. Returns the number now in force, or None
+        when the run is not downloading in parallel (-j 1, a dry run)"""
+        if self._queue is None:
+            return None
+        limit = max(1, min(auto_jobs.MAXIMUM, int(limit)))
+        if self._tuner_thread is not None:
+            # Set by hand: -j auto no longer has a say
+            self._tuner_stop.set()
+            logger.info("-j auto stopped: the number at once is now set by hand")
+        while len(self._workers) < limit:
+            worker = threading.Thread(target=self._worker, daemon=True)
+            worker.start()
+            self._workers.append(worker)
+        old = self._gate.limit
+        self._gate.set_limit(limit)
+        if limit != old:
+            logger.info(f"Now downloading {limit} at once, was {old}")
+            self.events.jobs_changed(limit)
+        return limit
+
+    @property
+    def jobs_now(self):
+        return self._gate.limit
+
+    def pause(self):
+        """Hold every transfer where it is, and start no new ones.
+        Connections may time out while paused; each picks up where it
+        was once resumed, as after any dropped connection"""
+        if not self._paused.is_set():
+            self._paused.set()
+            self.watch.set_paused(True)
+            logger.info("Paused")
+            self.events.paused(True)
+
+    def resume(self):
+        if self._paused.is_set():
+            self._paused.clear()
+            self.watch.set_paused(False)
+            logger.info("Resumed")
+            self.events.paused(False)
+
+    @property
+    def is_paused(self):
+        return self._paused.is_set()
+
+    def skip(self, name):
+        """Give up on the download of `name` (as the interface shows it)
+        for this run. What it has is kept for the next run to carry on
+        from, and it does not count as a failure"""
+        with self._notice_lock:
+            self._skipping.add(name)
+
+    def _wait_while_paused(self, name=None):
+        while self._paused.is_set() and not self._stop.is_set():
+            if name is not None and name in self._skipping:
+                return
+            self._paused_wake.wait(0.2)
+
+    def force_stop(self):
+        """Leave now, as a second Ctrl-C does"""
+        self._hard_exit()
+
+    def _install_interrupt_handler(self):
+        """First Ctrl-C asks for a tidy stop, second one insists.
+
+        Signal handlers only run on the main thread, so this is where
+        both presses are seen no matter which thread is transferring.
+        """
+        if threading.current_thread() is not threading.main_thread():
+            return None
+
+        def handler(signum, frame):
+            self._stop.set()
+            # The second press is the operating system's, not ours. A
+            # Python handler only runs when the main thread gets to it,
+            # and quitting from one meant taking the terminal lock and
+            # writing through sys.stderr, either of which another thread
+            # can be holding at the time. Then the press that was meant
+            # to quit whatever state things are in would wait on them
+            # instead. With the default action, the kernel ends the
+            # process the moment it arrives
+            try:
+                signal.signal(signal.SIGINT, signal.SIG_DFL)
+            except (ValueError, OSError):
+                pass
+            # Straight to the descriptor: no locks, no buffer another
+            # thread might be in the middle of. The block is drawn afresh
+            # below this rather than over it
+            self.events.stopping()
+            _write_fd(
+                2,
+                "\nStopping. Waiting for downloads in flight, press "
+                "Ctrl-C again to quit immediately.\n",
+            )
+            # Same as the default handler, so anything the main thread
+            # is blocked on unwinds exactly as it used to
+            raise KeyboardInterrupt
+
+        try:
+            return signal.signal(signal.SIGINT, handler)
+        except ValueError:
+            # Not the main thread of the main interpreter
+            return None
+
+    def _restore_interrupt_handler(self, previous):
+        if previous is None:
+            return
+        try:
+            signal.signal(signal.SIGINT, previous)
+        except (ValueError, TypeError):
+            pass
+
+    def _configure_session(self, session):
+        """Transport level retries, plus a user agent that says who we
+        are. The default python-requests one gets treated more harshly
+        by a lot of edge configurations
+        """
+        session.headers.update({"User-Agent": USER_AGENT})
+
+        if self.retries == 0:
+            return session
+
+        retry_args = dict(
+            total=self.retries,
+            connect=self.retries,
+            read=self.retries,
+            status=self.retries,
+            backoff_factor=1,
+            status_forcelist=RETRY_STATUSES,
+            respect_retry_after_header=True,
+            raise_on_status=False,
+        )
+        try:
+            retry = Retry(allowed_methods=frozenset(["GET", "HEAD"]), **retry_args)
+        except TypeError:
+            # urllib3 < 1.26 spelled it differently
+            retry = Retry(method_whitelist=frozenset(["GET", "HEAD"]), **retry_args)
+
+        adapter = HTTPAdapter(
+            max_retries=retry,
+            pool_maxsize=max(10, self.jobs),
+        )
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        return session
+
+
+    def _start_workers(self):
+        if self.jobs == 1 or self.dry_run:
+            # Nothing to parallelise: a dry run makes no downloads
+            return
+
+        if self.auto_jobs:
+            logger.info(
+                f"Downloading {self._gate.limit} at a time to begin with, finding the "
+                f"best number as it goes (up to {self.jobs})"
+            )
+        else:
+            logger.info(
+                f"Downloading with {self.jobs} parallel jobs"
+            )
+
+        self._no_more_jobs.clear()
+        # Bounded, so traversal cannot run far ahead of the downloads.
+        # Smallest first, among what is waiting: a few big files would
+        # otherwise hold every slot while hundreds of small ones wait
+        self._queue = queue.PriorityQueue(maxsize=self.jobs * 4)
+        for _ in range(self.jobs):
+            worker = threading.Thread(target=self._worker, daemon=True)
+            worker.start()
+            self._workers.append(worker)
+
+        if self.auto_jobs:
+            self._tuner_stop.clear()
+            self._tuner_thread = threading.Thread(target=self._tune, daemon=True)
+            self._tuner_thread.start()
+
+    def _count_bytes(self, count):
+        with self._bytes_lock:
+            self._bytes_moved += count
+
+    def _count_discarded(self, count):
+        with self._bytes_lock:
+            self._bytes_discarded += count
+
+    def _tune(self, interval=None, tick=1.0):
+        """Measure total speed every so often and let the tuner move the
+        number of downloads at once. A measurement only counts when every
+        slot had something to download most of the time: a slow library
+        read is no reason to think more at once would not help
+        """
+        interval = auto_jobs.INTERVAL if interval is None else interval
+        started = time.time()
+        with self._bytes_lock:
+            moved = self._bytes_moved
+        throttled = self._throttled_count
+        samples = busy = 0
+
+        while not self._tuner_stop.wait(tick):
+            samples += 1
+            if self._gate.active >= self._gate.limit:
+                busy += 1
+            now = time.time()
+            if now - started < interval:
                 continue
 
-            product_folder = os.path.join(
-                self.library_path, bundle_title, product_title
+            with self._bytes_lock:
+                total = self._bytes_moved
+            rate = (total - moved) / (now - started)
+            old = self._gate.limit
+            new, reason = self._tuner.observe(
+                rate,
+                busy=busy >= 0.8 * samples,
+                throttled=self._throttled_count > throttled,
             )
-            # Create directory to save the files to
+            if new != old:
+                self._gate.set_limit(new)
+                logger.info(
+                    f"Now downloading {new} at once, was {old}: {reason} "
+                    f"({_human_size(rate)}/s in total)"
+                )
+            self.events.jobs_changed(new)
+
+            started, moved = now, total
+            throttled = self._throttled_count
+            samples = busy = 0
+
+    def _stop_workers(self, timeout=None):
+        self._tuner_stop.set()
+        if self._tuner_thread is not None:
+            self._tuner_thread.join(timeout=2)
+            self._tuner_thread = None
+        if self._queue is None:
+            self._announce_downloads_finished()
+            return
+
+        # Everything is queued. A worker stops at the first empty get()
+        # from now on, sentinel or no: when the walk ends the queue is
+        # usually full, a sentinel put then fails, and a worker left
+        # without one used to wait for work forever, holding the run
+        # open with nothing happening and nothing said
+        self._no_more_jobs.set()
+        for _ in self._workers:
             try:
-                os.makedirs(product_folder)
-            except OSError:
+                self._queue.put_nowait(self._queue_item(None))
+            except queue.Full:
                 pass
 
-            # Download each file type of a product
-            for file_type in download_type["download_struct"]:
-                try:
-                    if "url" in file_type and "web" in file_type["url"]:
-                        # downloadable URL
-                        url = file_type["url"]["web"]
-
-                        url_filename = url.split("?")[0].split("/")[-1]
-
-                        if (
-                            self._should_download_file_by_ext_and_log(url_filename)
-                            is False
-                        ):
-                            continue
-
-                        cache_file_key = order_id + ":" + url_filename
-                        try:
-                            self._check_cache_and_download(
-                                cache_file_key, url, product_folder, url_filename
-                            )
-                        except FileExistsError:
-                            continue
-                        except Exception:
-                            logger.exception("Failed to download {url}".format(url=url))
-                    elif "asm_config" in file_type:
-                        # asm.js game playable directly in the browser
-                        game_name = file_type["asm_config"]["display_item"]
-                        local_folder = os.path.join(product_folder, game_name)
-                        # Create directory to save the files to
-                        try:
-                            os.makedirs(local_folder, exist_ok=True)  # noqa: E701
-                        except OSError:
-                            pass  # noqa: E701
-
-                        # get the HTML file that presents the game, used in the Humble web interface iframe
-                        asmjs_html_filename = game_name + ".html"
-                        asmjs_local_html_filename = game_name + ".local.html"
-                        cache_file_key = order_id + ":" + asmjs_html_filename
-                        # game_name might be "game" or "game_asm" but the path to the file here always uses the "game_asm" version
-                        game_asm_name = file_type["asm_manifest"]["asmFile"].split("/")[
-                            2
-                        ]
-                        asmjs_url = (
-                            "https://www.humblebundle.com/play/asmjs/"
-                            + game_asm_name
-                            + "/"
-                            + order_id
-                        )
-
-                        if (
-                            self._should_download_file_by_ext_and_log(
-                                asmjs_html_filename
-                            )
-                            is False
-                        ):
-                            continue
-
-                        downloaded = False
-                        try:
-                            downloaded = self._check_cache_and_download(
-                                cache_file_key,
-                                asmjs_url,
-                                local_folder,
-                                asmjs_html_filename,
-                            )
-                        except FileExistsError:
-                            pass  # we should download the asm/data files even if the html file was previously downloaded
-                        except Exception:
-                            logger.exception(
-                                "Failed to download {asmjs_url}".format(
-                                    asmjs_url=asmjs_url
-                                )
-                            )
-                            continue
-
-                        # read from the html file a version of file_type['asm_manifest'] with HMAC/etc auth params on the URLs
-                        with open(
-                            os.path.join(local_folder, asmjs_html_filename), "r"
-                        ) as asmjs_html:
-                            asmjs_page = parsel.Selector(text=asmjs_html.read())
-                            asm_player_data_text = asmjs_page.css(
-                                "#webpack-asm-player-data::text"
-                            ).get()  # noqa: E501
-                            asm_player_data = json.loads(asm_player_data_text)
-
-                        if downloaded:
-                            # create the local playable version of the html file
-                            # by replacing remote manifest URLs with the local filename
-                            try:
-                                with open(
-                                    os.path.join(local_folder, asmjs_html_filename), "r"
-                                ) as asmjs_html:
-                                    with open(
-                                        os.path.join(
-                                            local_folder, asmjs_local_html_filename
-                                        ),
-                                        "w",
-                                    ) as asmjs_local_html:
-                                        for line in asmjs_html:
-                                            for (
-                                                local_filename,
-                                                remote_file,
-                                            ) in asm_player_data["asmOptions"][
-                                                "manifest"
-                                            ].items():
-                                                line = line.replace(
-                                                    f'"{local_filename}": "{remote_file}"',
-                                                    f'"{local_filename}": "{local_filename}"',
-                                                )
-                                            asmjs_local_html.write(line)
-                            except Exception:
-                                logger.exception(
-                                    "Failed to create local version of {asmjs_html_filename}".format(
-                                        asmjs_html_filename=asmjs_html_filename
-                                    )
-                                )
-
-                        # TODO deduplicate these files? Osmos example has 3 unique files and 2 dupes with different names
-                        for local_filename, remote_file in asm_player_data[
-                            "asmOptions"
-                        ]["manifest"].items():
-                            cache_file_key = (
-                                order_id + ":" + game_name + ":" + local_filename
-                            )
-                            try:
-                                self._check_cache_and_download(
-                                    cache_file_key,
-                                    remote_file,
-                                    local_folder,
-                                    local_filename,
-                                )
-                            except FileExistsError:
-                                continue
-                            except Exception:
-                                logger.exception(
-                                    "Failed to download {url}".format(url=url)
-                                )
-                                continue
-
-                    elif "external_link" in file_type:
-                        logger.info(
-                            "External url found: {bundle_title}/{product_title} : {url}".format(
-                                bundle_title=bundle_title,
-                                product_title=product_title,
-                                url=file_type["external_link"],
-                            )
-                        )
-
-                    else:
-                        logger.info(
-                            "No downloadable url(s) found: {bundle_title}/{product_title}".format(
-                                bundle_title=bundle_title, product_title=product_title
-                            )
-                        )
-                        logger.info(file_type)
-                        continue
-                except Exception:
-                    logger.exception(
-                        "Failed to download this 'file':\n{file_type}".format(
-                            file_type=file_type
-                        )
-                    )
-                    continue
-
-    def _update_cache_data(self, cache_file_key, file_info):
-        self.cache_data[cache_file_key] = file_info
-        # Update cache file with newest data so if the script
-        # quits it can keep track of the progress
-        # Note: Only safe because of single thread,
-        # need to change if refactor to multi threading
-        with open(self.cache_file, "w") as outfile:
-            json.dump(
-                self.cache_data,
-                outfile,
-                sort_keys=True,
-                indent=4,
-            )
-
-    def _check_cache_and_download(
-        self, cache_file_key, remote_file, local_folder, local_filename
-    ):
-        cache_file_info = self.cache_data.get(cache_file_key, {})
-
-        if cache_file_info != {} and self.update is not True:
-            # Do not care about checking for updates at this time
-            raise FileExistsError
-
-        try:
-            remote_file_r = self.session.get(remote_file, stream=True)
-        except Exception:
-            logger.exception(
-                "Failed to download {remote_file}".format(remote_file=remote_file)
-            )
-            return False
-
-        # Check to see if the file still exists
-        if remote_file_r.status_code != 200:
-            logger.debug(
-                "File unavailable {remote_file} status code {status_code}".format(
-                    remote_file=remote_file, status_code=remote_file_r.status_code
-                )
-            )
-            return False
-
-        logger.debug(
-            "Item request: {remote_file_r}, Url: {remote_file}".format(
-                remote_file_r=remote_file_r, remote_file=remote_file
-            )
-        )
-        file_info = {}
-        if "Last-Modified" in remote_file_r.headers:
-            file_info["url_last_modified"] = remote_file_r.headers["Last-Modified"]
-            if file_info["url_last_modified"] == cache_file_info.get(
-                "url_last_modified"
-            ):
-                return False
-        if "url_last_modified" in cache_file_info:
-            last_modified = datetime.datetime.strptime(
-                cache_file_info["url_last_modified"], "%a, %d %b %Y %H:%M:%S %Z"
-            ).strftime("%Y-%m-%d")
-        else:
-            last_modified = None
-
-        local_file = os.path.join(local_folder, local_filename)
-        # Create directory to save the file to, which might not exist if there's a subdirectory included
-        try:
-            os.makedirs(os.path.dirname(local_file), exist_ok=True)  # noqa: E701
-        except OSError:
-            raise  # noqa: E701
-
-        return self._process_download(
-            remote_file_r,
-            cache_file_key,
-            file_info,
-            local_file,
-            rename_str=last_modified,
-        )
-
-    def _process_download(
-        self, open_r, cache_file_key, file_info, local_filename, rename_str=None
-    ):
-        try:
-            if rename_str:
-                self._rename_old_file(local_filename, rename_str)
-
-            self._download_file(open_r, local_filename)
-
-        except (Exception, KeyboardInterrupt) as e:
-            if self.progress_bar:
-                # Do not overwrite the progress bar on next print
-                print()
-            logger.error(
-                "Failed to download file {local_filename}".format(
-                    local_filename=local_filename
-                )
-            )
-
-            # Clean up broken downloaded file
-            try:
-                os.remove(local_filename)
-            except OSError:
-                pass
-
-            if type(e).__name__ == "KeyboardInterrupt":
-                sys.exit()
-
-            return False
-
-        else:
-            if self.progress_bar:
-                # Do not overwrite the progress bar on next print
-                print()
-            if "url_last_modified" not in file_info:
-                # no Last-Modified header so we set the time of the current download
-                # this will result in the file not being re-downloaded by default later
-                file_info["url_last_modified"] = datetime.datetime.now().strftime(
-                    "%a, %d %b %Y %H:%M:%S %Z"
-                )
-            self._update_cache_data(cache_file_key, file_info)
-
-        finally:
-            # Since its a stream connection, make sure to close it
-            open_r.connection.close()
-            return True
-
-    def _download_file(self, product_r, local_filename):
-        logger.info(
-            "Downloading: {local_filename}".format(local_filename=local_filename)
-        )
-
-        with open(local_filename, "wb") as outfile:
-            total_length = product_r.headers.get("content-length")
-            if total_length is None:  # no content length header
-                dl = 0
-                for data in product_r.iter_content(chunk_size=4096):
-                    dl += len(data)
-                    outfile.write(data)
-                    if self.progress_bar:
-                        print(
-                            "\t{dl}".format(dl=dl),
-                            end="\r",
-                        )
+        deadline = None if timeout is None else time.time() + timeout
+        for worker in self._workers:
+            if deadline is None:
+                worker.join()
             else:
-                dl = 0
-                total_length = int(total_length)
-                for data in product_r.iter_content(chunk_size=4096):
-                    dl += len(data)
-                    outfile.write(data)
-                    pb_width = 50
-                    done = int(pb_width * dl / total_length)
-                    if self.progress_bar:
-                        print(
-                            "\t{percent}% [{filler}{space}]".format(
-                                percent=int(done * (100 / pb_width)),
-                                filler="=" * min(max(done, 0), pb_width),
-                                space=" " * min(max((pb_width - done), 0), pb_width),
-                            ),
-                            end="\r",
-                        )
+                worker.join(timeout=max(0, deadline - time.time()))
 
-                if dl < total_length:
-                    raise ValueError("Download did not complete")
-                if dl > total_length:
-                    print()
-                    logger.warn("Downloaded more content than expected")
+        stubborn = [worker for worker in self._workers if worker.is_alive()]
 
-    def _load_cache_data(self, cache_file):
-        try:
-            with open(cache_file, "r") as f:
-                cache_data = json.load(f)
-        except FileNotFoundError:
-            cache_data = {}
+        self._workers = []
+        self._queue = None
 
-        return cache_data
+        self._announce_downloads_finished()
 
-    def _get_purchase_keys(self):
-        try:
-            library_r = self.session.get("https://www.humblebundle.com/home/library")
-        except Exception:
-            logger.exception("Failed to get list of purchases")
-            return []
+        if stubborn:
+            # A transfer is wedged somewhere uninterruptible. The user
+            # asked to stop, so stop
+            logger.warning(
+                f"{plural(len(stubborn), 'download')} did not stop within {timeout}s, "
+                "quitting anyway"
+            )
+            self._hard_exit()
 
-        logger.debug("Library request: " + str(library_r))
-        library_page = parsel.Selector(text=library_r.text)
-        user_data = (
-            library_page.css("#user-home-json-data").xpath("string()").extract_first()
+    def _queue_item(self, job):
+        """What goes on the queue for a job: smallest first, files of
+        unknown size and the end-of-work marker last, ties in order"""
+        size = None if job is None else job.get("listed_size")
+        key = size if isinstance(size, int) and size >= 0 else float("inf")
+        return (key, next(self._job_seq), job)
+
+    @property
+    def downloads(self):
+        """Whether this run downloads, and so makes folders for what it
+        will download: not with --dry-run, nor with --reorganize, which
+        only moves what is there. Whether it changes anything on disk at
+        all is just `not self.dry_run`"""
+        return not self.dry_run and not self.reorganize
+
+    def _describe_idle(self):
+        """What the run is waiting on, when nothing is downloading"""
+        waiting = self._queue.qsize() if self._queue is not None else 0
+        workers = sum(1 for worker in self._workers if worker.is_alive())
+        parts = [
+            plural(waiting, "file") + " waiting to start",
+            plural(self._gate.active, "download slot") + " in use",
+            plural(workers, "worker") + " running",
+        ]
+        if self._walk_done:
+            parts.append("the library walk is done")
+        else:
+            parts.append("the library walk is checking {0}".format(
+                getattr(self, "_current_bundle", None) or "the library"))
+        with self._notice_lock:
+            rereading = list(self._rereading.values())
+        if rereading:
+            parts.append("re-reading {files} to check {them} ({done} of {size})".format(
+                files=plural(len(rereading), "partly downloaded file"),
+                them="it" if len(rereading) == 1 else "them",
+                done=_human_size(sum(r[0] for r in rereading)),
+                size=_human_size(sum(r[1] for r in rereading))))
+        if self._paused.is_set():
+            parts.append("paused (press p to carry on)")
+        if self._cooldown_until_text():
+            parts.append(self._cooldown_until_text())
+        return ", ".join(parts)
+
+    def _cooldown_until_text(self):
+        until = getattr(self, "_cooldown_until", 0) or 0
+        left = until - time.time()
+        return f"held off by Humble for {left:.0f}s more" if left > 0 else ""
+
+    def _announce_downloads_finished(self):
+        if self._downloads_announced:
+            self._downloads_announced = False
+            self.watch.stop()
+            self.watch.summary()
+            stats = self._cache_stats
+            if stats["writes"]:
+                timing.info(
+                    "The cache was saved {n} times, {total} in all, the longest "
+                    "{longest:.1f}s".format(
+                        n=stats["writes"], total=_human_duration(stats["total"]),
+                        longest=stats["longest"]))
+            self.events.downloads_finished()
+
+    def _log_run_settings(self):
+        """What a run's timings depend on, at the top of its log file"""
+        timing.info(
+            "Timing log for this run: {jobs} at once{auto}, giving up on a "
+            "connection after {connect}s to connect or {read}s with no data, "
+            "{retries} retries; cache {size} with {n:,} entries, saved at most "
+            "every {flush:.0f}s; Python {py} on {system}".format(
+                jobs=self._gate.limit,
+                auto=" (-j auto)" if self._tuner is not None else "",
+                connect=DOWNLOAD_TIMEOUT[0], read=DOWNLOAD_TIMEOUT[1],
+                retries=self.retries,
+                size=_human_size(_file_size(self.cache_file)) if os.path.exists(self.cache_file) else "none yet",
+                n=len(self.cache_data), flush=CACHE_FLUSH_SECONDS,
+                py=platform.python_version(), system=platform.system() or sys.platform,
+            )
         )
-        if user_data is None:
-            raise Exception("Unable to download user-data, cookies missing?")
-        orders_json = json.loads(user_data)
-        return orders_json["gamekeys"]
 
-    def _should_download_platform(self, platform):
-        platform = platform.lower()
-        if self.platform_include and platform not in self.platform_include:
-            return False
-        return True
+    def _worker(self):
+        while True:
+            try:
+                # Time limited so a shutdown is noticed even when the
+                # sentinel cannot be delivered past a full queue
+                job = self._queue.get(timeout=0.25)[-1]
+            except queue.Empty:
+                if self._stop.is_set() or self._no_more_jobs.is_set():
+                    return
+                continue
 
-    def _should_download_file_by_ext_and_log(self, filename):
-        if self._should_download_file_by_ext(filename) is False:
-            logger.info("Skipping the file {filename}".format(filename=filename))
-            return False
-        return True
+            try:
+                if job is None:
+                    return
+                if self._stop.is_set():
+                    continue
+                # Paused: nothing new starts until resumed
+                self._wait_while_paused()
+                if not self._gate.acquire(self._stop):
+                    continue
+                try:
+                    self._run_download_job(job)
+                finally:
+                    self._gate.release()
+            except Exception as error:
+                logger.exception(
+                    f"Failed to download {job.get('remote_file')}"
+                )
+                self._record_failure(
+                    os.path.join(job.get("local_folder", ""), job.get("local_filename", "")),
+                    str(error) or type(error).__name__,
+                )
+            finally:
+                self._queue.task_done()
 
-    def _should_download_file_by_ext(self, filename):
-        ext = filename.split(".")[-1]
-        return self._should_download_ext(ext)
+    def _session(self):
+        """requests.Session is not documented as thread safe, so every
+        thread but the one running the walk gets its own, built from the
+        authenticated one: download workers, and the threads that size
+        up an item's formats side by side
+        """
+        if threading.current_thread() is getattr(self, "_owner", None) or (
+            self._queue is None and getattr(self, "_owner", None) is None
+        ):
+            return self.session
 
-    def _should_download_ext(self, ext):
-        ext = ext.lower()
-        if self.ext_include != []:
-            return ext in self.ext_include
-        elif self.ext_exclude != []:
-            return ext not in self.ext_exclude
-        return True
+        session = getattr(self._thread_local, "session", None)
+        if session is None:
+            session = self._new_session()
+            self._thread_local.session = session
+        return session
+
+    def _new_session(self):
+        session = self._configure_session(requests.Session())
+        session.headers.update(self.session.headers)
+        session.cookies.update(self.session.cookies)
+        return session
+
+
